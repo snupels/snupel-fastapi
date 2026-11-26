@@ -1,5 +1,9 @@
 # Snupel FastAPI
 
+## 서비스 종료 안내
+
+강원 스포츠 패스포트(Snupel) 서비스는 종료되었습니다.
+
 강원도 스포츠 관광 패스포트 **Snupel**의 FastAPI 백엔드입니다. 회원 인증, 스포츠·관광 콘텐츠 탐색, 코스 추천, 패스포트·스탬프 수집, 인증 사진 제출, 커뮤니티 피드, 관리자 검수 기능을 제공합니다.
 
 서버 API와 DB는 이 저장소에서 관리합니다. MySQL 테이블 정의는 `app/models/`, 스키마 변경 이력은 `alembic/versions/`, DB 연결 설정은 `app/config/`에 있습니다. 화면과 정적 사이트 배포는 별도 [`snupel` 프론트엔드 저장소](https://github.com/snupels/snupel)가 담당합니다.
