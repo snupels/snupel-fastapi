@@ -84,12 +84,15 @@ class ActivityRepository(CrudRepository):
         return values
 
     @staticmethod
-    def _available():
+    def _available(*, include_ended_events: bool = False):
         now = datetime.now(ZoneInfo("Asia/Seoul")).replace(tzinfo=None)
+        dates = [Activity.ends_at.is_(None), Activity.ends_at >= now]
+        if include_ended_events:
+            dates.append(Activity.category == ActivityCategory.event)
         return and_(
             Activity.visible(),
             _discovery_quality(),
-            or_(Activity.ends_at.is_(None), Activity.ends_at >= now),
+            or_(*dates),
         )
 
     async def list(self, *, offset: int = 0, limit: int = 20) -> list[Activity]:
@@ -105,7 +108,7 @@ class ActivityRepository(CrudRepository):
 
     async def get(self, item_id: int):
         return await self.session.scalar(
-            select(Activity).where(Activity.id == item_id, self._available())
+            select(Activity).where(Activity.id == item_id, self._available(include_ended_events=True))
         )
 
     async def explore(
@@ -161,6 +164,9 @@ class ActivityRepository(CrudRepository):
                     Activity.sigun.contains(q),
                 )
             )
+        result_order = (Activity.id,)
+        if categories == ("event",):
+            result_order = (Activity.starts_at.is_(None), Activity.starts_at, Activity.id)
         if categories == ("sports",):
             activity_ids = activity_ids.order_by(
                 published_course.exists().desc(),
@@ -168,7 +174,7 @@ class ActivityRepository(CrudRepository):
                 Activity.id,
             )
         else:
-            activity_ids = activity_ids.order_by(Activity.id)
+            activity_ids = activity_ids.order_by(*result_order)
         activity_ids = activity_ids.offset(offset).limit(limit).subquery()
         query = (
             select(Activity, Course.theme)
@@ -179,7 +185,7 @@ class ActivityRepository(CrudRepository):
                 Course,
                 and_(Course.id == CourseStamp.course_id, Course.is_published.is_(True)),
             )
-            .order_by(Activity.id)
+            .order_by(*result_order)
         )
         if theme:
             query = query.where(Course.theme == theme)
@@ -318,20 +324,27 @@ class ActivityRepository(CrudRepository):
                     and previous_metadata.get("curationSource") == "official_organizer"):
                 # Organizer-verified participation notes supplement the API;
                 # refreshing upstream fields must not erase these annotations.
-                curated = {
-                    key: previous_metadata[key]
-                    for key in ("participation", "eventType", "officialSource", "curationSource")
-                    if key in previous_metadata
-                }
-                previous_image = getattr(row, "representative_image_url", None)
-                if values.get("representative_image_url", previous_image) == previous_image:
-                    curated |= {
+                curated_date = previous_metadata.get("curatedStartDate")
+                starts_at = values.get("starts_at")
+                if not curated_date or (starts_at and starts_at.date().isoformat() == curated_date):
+                    curated = {
                         key: previous_metadata[key]
-                        for key in ("imageCaption", "imageType")
+                        for key in ("participation", "eventType", "officialSource", "curationSource", "curatedStartDate")
                         if key in previous_metadata
                     }
-                if curated:
+                    previous_image = getattr(row, "representative_image_url", None)
+                    if values.get("representative_image_url", previous_image) == previous_image:
+                        curated |= {
+                            key: previous_metadata[key]
+                            for key in ("imageCaption", "imageType")
+                            if key in previous_metadata
+                        }
                     values = values | {"source_metadata": metadata | curated}
+                    if curated_date:
+                        values |= {
+                            key: getattr(row, key) for key in ("place_name", "address", "summary", "source_url")
+                            if getattr(row, key, None) is not None
+                        }
             values = values | {
                 "source": source,
                 "last_synced_at": synced_at,

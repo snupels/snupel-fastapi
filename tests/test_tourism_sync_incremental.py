@@ -9,12 +9,69 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.jobs import sync_tourism as sync_job
-from app.jobs.sync_tourism import MARINE_DATA_URL, SEOUL, TourismSync
+from app.jobs.sync_tourism import MARINE_DATA_URL, SEOUL, TourismSync, tourism_item
 from app.repositories.activity import ActivityRepository
 from app.repositories.course import CourseRepository
 from app.repositories.me import MeRepository
 from app.repositories.stamp_submission import StampSubmissionRepository
 from app.repositories.stampbook import StampbookRepository
+
+
+@pytest.mark.parametrize(
+    ("upstream_end", "expected_end"),
+    [
+        ("20270124", datetime(2027, 1, 24, 23, 59, 59)),
+        (None, datetime(2027, 1, 8, 23, 59, 59)),
+    ],
+)
+def test_tourapi_event_remains_available_through_last_calendar_day(upstream_end, expected_end):
+    event = tourism_item({
+        "contentid": "winter-event",
+        "title": "겨울 행사",
+        "eventstartdate": "20270108",
+        "eventenddate": upstream_end,
+    }, category="event")
+
+    assert event["starts_at"] == datetime(2027, 1, 8)
+    assert event["ends_at"] == expected_end
+
+
+@pytest.mark.parametrize(
+    ("content_id", "homepage", "expected"),
+    [
+        (
+            "1234567", None,
+            "https://korean.visitkorea.or.kr/kfes/detail/fstvlDetail.do?cmsCntntsId=1234567",
+        ),
+        (
+            "1234567", '<a href="https://organizer.example/event">홈페이지</a>',
+            "https://organizer.example/event",
+        ),
+        ("invalid-id", None, None),
+    ],
+)
+def test_tourapi_event_source_url_uses_homepage_or_numeric_catalog_id(content_id, homepage, expected):
+    event = tourism_item({"contentid": content_id, "homepage": homepage}, category="event")
+
+    assert event["source_url"] == expected
+
+
+@pytest.mark.parametrize("license_code", ["Type1", "Type3", "Type4", None])
+def test_tourapi_event_image_requires_type1_and_gets_attribution(license_code):
+    event = tourism_item({
+        "contentid": "1234567",
+        "firstimage": "http://tong.visitkorea.or.kr/winter.jpg",
+        "cpyrhtDivCd": license_code,
+    }, category="event")
+
+    if license_code == "Type1":
+        assert event["representative_image_url"] == "https://tong.visitkorea.or.kr/winter.jpg"
+        assert event["source_metadata"]["imageType"] == "photo"
+        assert event["source_metadata"]["imageCaption"] == "사진 출처: 한국관광공사 TourAPI"
+    else:
+        assert event["representative_image_url"] is None
+        assert "imageType" not in event["source_metadata"]
+        assert "imageCaption" not in event["source_metadata"]
 
 
 @pytest.mark.parametrize(
@@ -92,7 +149,7 @@ def test_full_tourapi_sync_fetches_festivals_before_optional_details(monkeypatch
             return {
                 "areaCode2": [{"code": "32", "name": "강원"}],
                 "areaBasedSyncList2": [{"contentid": "place", "areacode": "32", "title": "장소"}],
-                "searchFestival2": [{"contentid": "festival", "title": "축제"}],
+                "searchFestival2": [{"contentid": "festival", "title": "축제", "lDongRegnCd": "51"}],
             }[operation]
 
         async def _fill_hiking_routes(self, _places, _common):
@@ -254,13 +311,73 @@ def test_delta_upsert_preserves_unchanged_and_hidden_rows():
     assert untouched.is_active is True
 
 
-def test_festival_refresh_does_not_override_previous_hide():
+def test_festival_refresh_uses_legal_region_without_overriding_previous_hide():
     class Sync(TourismSync):
-        async def _pages(self, _url, _params):
-            return [{"contentid": "event", "title": "행사", "contenttypeid": "15"}]
+        async def _pages(self, url, params):
+            assert url.endswith("/searchFestival2")
+            assert params["lDongRegnCd"] == "51"
+            assert "areaCode" not in params
+            return [
+                {"contentid": "event", "title": "행사", "lDongRegnCd": "51"},
+                {"contentid": "hidden", "title": "숨긴 행사", "lDongRegnCd": 51},
+                {"contentid": "outside", "title": "다른 지역 행사", "lDongRegnCd": "41",
+                 "areacode": "32"},
+                {"contentid": "unknown", "title": "지역 코드 없는 행사", "areacode": "32"},
+            ]
 
-    rows = asyncio.run(Sync(None, None, "key")._festival_rows({}, "32", {}))
+    rows = asyncio.run(Sync(None, None, "key")._festival_rows({}, {"hidden": "0"}))
+
+    assert [row["external_id"] for row in rows] == ["event", "hidden"]
     assert "upstream_visible" not in rows[0]
+    assert rows[1]["upstream_visible"] is False
+
+
+@pytest.mark.parametrize("same_edition", [True, False])
+def test_tourapi_event_retains_organizer_guide_only_for_same_edition(same_edition):
+    curated_start = datetime(2027, 1, 8)
+    upstream_start = curated_start if same_edition else datetime(2028, 1, 7)
+    organizer_fields = {
+        "place_name": "공식 행사명",
+        "summary": "확인된 현장 참여 안내",
+        "address": "강원특별자치도 홍천군 주 행사장",
+        "source_url": "https://organizer.example/event",
+    }
+    upstream_fields = {
+        "place_name": "API 행사명",
+        "summary": "API 행사 소개",
+        "address": "강원특별자치도 홍천군 새 행사장",
+        "source_url": "https://api.example/event",
+    }
+    organizer_metadata = {
+        "curationSource": "official_organizer",
+        "curatedStartDate": "2027-01-08",
+        "officialSource": "공식 주최자",
+        "participation": {"mode": "onsite", "status": "check"},
+    }
+    row = SimpleNamespace(
+        external_id="1234567", starts_at=curated_start, source_metadata=organizer_metadata,
+        **organizer_fields,
+    )
+
+    class Session:
+        async def scalars(self, _query):
+            return [row]
+
+        async def flush(self):
+            pass
+
+    upstream_metadata = {"contenttypeid": "15"}
+    asyncio.run(ActivityRepository(Session()).sync_changes("tourapi", [{
+        "external_id": "1234567", "category": "event", "starts_at": upstream_start,
+        "source_metadata": upstream_metadata, **upstream_fields,
+    }], datetime(2026, 12, 5)))
+
+    expected = organizer_fields if same_edition else upstream_fields
+    assert {key: getattr(row, key) for key in expected} == expected
+    assert row.starts_at == upstream_start
+    assert row.source_metadata == (
+        upstream_metadata | organizer_metadata if same_edition else upstream_metadata
+    )
 
 
 def test_visibility_filters_keep_hidden_activities_out_of_queries():

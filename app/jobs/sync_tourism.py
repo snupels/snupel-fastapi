@@ -49,6 +49,7 @@ GANGWON_FILE_DATASETS = {
 KAKAO_ADDRESS_URL = "https://dapi.kakao.com/v2/local/search/address.json"
 KAKAO_COORD_TO_ADDRESS_URL = "https://dapi.kakao.com/v2/local/geo/coord2address.json"
 SEOUL = ZoneInfo("Asia/Seoul")
+GANGWON_LEGAL_REGION_CODE = "51"
 LEPORTS_CONTENT_TYPE = "28"
 MOUNTAIN_CATEGORY_CODE = "A01010400"
 # Existing TourAPI places explicitly requested for sports exploration.
@@ -403,6 +404,11 @@ def gangwon_mountain_place(row: dict) -> bool:
 def tourism_item(row: dict, category: str = "tour") -> dict:
     sport_name = tourism_sport(row) if category == "tour" else None
     sport_categories = olympic_sport_categories(row) if category == "tour" else []
+    content_id = str(row["contentid"])
+    source_url = OFFICIAL_SPORT_URLS.get(content_id) or homepage_url(row.get("homepage"))
+    image_url = tourism_image(row)
+    starts_at = date(row.get("eventstartdate"))
+    ends_at = date(row.get("eventenddate"))
     if sport_categories and not sport_name:
         sport_name = "olympic_legacy"
     source_metadata = {
@@ -410,6 +416,15 @@ def tourism_item(row: dict, category: str = "tour") -> dict:
         for key, value in row.items()
         if key in {"contenttypeid", "cat1", "cat2", "cat3", "tel", "zipcode"}
     }
+    if category == "event":
+        if end_day := ends_at or starts_at:
+            ends_at = datetime.combine(end_day.date(), time(23, 59, 59))
+        if not source_url and content_id.isascii() and content_id.isdigit():
+            source_url = f"https://korean.visitkorea.or.kr/kfes/detail/fstvlDetail.do?cmsCntntsId={content_id}"
+        if image_url and row.get("cpyrhtDivCd") == "Type1":
+            source_metadata |= {"imageType": "photo", "imageCaption": "사진 출처: 한국관광공사 TourAPI"}
+        else:
+            image_url = None
     if sport_categories:
         source_metadata["sport_categories"] = sport_categories
     if row.get("api_hiking_routes"):
@@ -422,10 +437,10 @@ def tourism_item(row: dict, category: str = "tour") -> dict:
         source_metadata.setdefault("facility_type", "산·산행 탐방지")
         source_metadata["hiking_classification"] = "tourapi_category_or_guidance"
     return {
-        "external_id": str(row["contentid"]),
+        "external_id": content_id,
         "category": "sports" if sport_name else category,
         "place_name": row.get("title") or "",
-        "representative_image_url": tourism_image(row),
+        "representative_image_url": image_url,
         "sport_name": sport_name,
         "region": "강원특별자치도",
         "sigun": sigun(row.get("addr1")),
@@ -437,10 +452,9 @@ def tourism_item(row: dict, category: str = "tour") -> dict:
         ) or (tourism_plain_text(str(row.get("overview") or ""))
               if sport_name == "hiking" else None) or None,
         "address": " ".join(filter(None, (row.get("addr1"), row.get("addr2")))) or None,
-        "source_url": OFFICIAL_SPORT_URLS.get(str(row["contentid"]))
-        or homepage_url(row.get("homepage")),
-        "starts_at": date(row.get("eventstartdate")),
-        "ends_at": date(row.get("eventenddate")),
+        "source_url": source_url,
+        "starts_at": starts_at,
+        "ends_at": ends_at,
         "source_metadata": source_metadata,
         "upstream_visible": str(row.get("showflag", "1")) != "0",
     }
@@ -785,16 +799,16 @@ class TourismSync:
             if str(row.get("contentid")) not in EXCLUDED_TOURISM_CONTENT_IDS
         ]
 
-    async def _festival_rows(self, common: dict, area_code: str, flags: dict[str, str]) -> list[dict]:
+    async def _festival_rows(self, common: dict, flags: dict[str, str]) -> list[dict]:
         today = datetime.now(SEOUL).strftime("%Y%m%d")
         festivals = await self._pages(
             f"{KOR_BASE}/searchFestival2",
-            common | {"areaCode": area_code, "eventStartDate": today},
+            common | {"lDongRegnCd": GANGWON_LEGAL_REGION_CODE, "eventStartDate": today},
         )
         rows = []
         for row in festivals:
             content_id = str(row.get("contentid") or "")
-            if not content_id:
+            if not content_id or str(row.get("lDongRegnCd")) != GANGWON_LEGAL_REGION_CODE:
                 continue
             values = tourism_item(row | {"showflag": flags.get(content_id, "1")}, "event")
             if content_id not in flags:
@@ -833,7 +847,7 @@ class TourismSync:
                        and not str(row.get("addr1") or "").startswith("강원")}
         festivals = []
         if full or day == datetime.now(SEOUL).date() - timedelta(days=1):
-            festivals = await self._festival_rows(common, area_code, flags)
+            festivals = await self._festival_rows(common, flags)
         await self._fill_hiking_routes(places, common)
         await self._fill_homepages(places, common)
         rows = [tourism_item(row) for row in places] + festivals
