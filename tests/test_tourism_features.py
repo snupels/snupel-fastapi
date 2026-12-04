@@ -1324,6 +1324,7 @@ def test_proof_storage_validates_uploaded_object_metadata():
             return self.metadata
 
     storage = object.__new__(ProofStorage)
+    storage.local = None
     storage.bucket = "proofs"
     storage.client = Client()
     storage.validate("proofs/1/2/x.jpg")

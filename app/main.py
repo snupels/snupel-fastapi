@@ -1,9 +1,11 @@
 import os
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .admin import setup_admin
 from .exceptions import ApiError, api_error_handler
@@ -22,6 +24,7 @@ from .routes.recommendation import router as recommendations_router
 from .routes.stamp_submission import router as stamp_submissions_router
 from .routes.stamp_catalog import router as stamp_catalog_router
 from .routes.stampbook import router as stampbook_router
+from .routes.storage import router as storage_router
 from .routes.weather import router as weather_router
 
 app = FastAPI(
@@ -39,6 +42,7 @@ app.add_middleware(
 )
 app.add_exception_handler(ApiError, api_error_handler)
 setup_admin(app)
+app.mount("/stamps", StaticFiles(directory=Path(__file__).parent / "static/stamps"), name="stamps")
 
 
 @app.middleware("http")
@@ -47,6 +51,8 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/storage/"):
+        response.headers["Cache-Control"] = "private, no-store"
     if request.url.path.startswith(
         (
             "/api/auth",
@@ -99,6 +105,7 @@ for router in (
     reward_claims_router,
     recommendations_router,
     admin_missions_router,
+    storage_router,
     weather_router,
 ):
     app.include_router(router)
