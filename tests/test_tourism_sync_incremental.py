@@ -56,22 +56,48 @@ def test_tourapi_event_source_url_uses_homepage_or_numeric_catalog_id(content_id
     assert event["source_url"] == expected
 
 
-@pytest.mark.parametrize("license_code", ["Type1", "Type3", "Type4", None])
-def test_tourapi_event_image_requires_type1_and_gets_attribution(license_code):
+@pytest.mark.parametrize("license_type", [1, 3])
+def test_tourapi_event_uses_original_image_with_attribution(license_type):
+    original_url = "https://tong.visitkorea.or.kr/cms/resource/47/winter.jpg"
     event = tourism_item({
         "contentid": "1234567",
-        "firstimage": "http://tong.visitkorea.or.kr/winter.jpg",
+        "firstimage": original_url.replace("https://", "http://", 1),
+        "firstimage2": "https://tong.visitkorea.or.kr/cms/resource/47/winter-thumb.jpg",
+        "cpyrhtDivCd": f"Type{license_type}",
+    }, category="event")
+
+    assert event["representative_image_url"] == original_url
+    assert event["source_metadata"]["imageType"] == "photo"
+    assert event["source_metadata"]["imageAttribution"] == {
+        "credit": "한국관광공사 TourAPI",
+        "sourceUrl": original_url,
+        "license": f"공공누리 제{license_type}유형",
+        "licenseUrl": f"https://www.kogl.or.kr/info/licenseType{license_type}.do",
+        "reference": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("license_code", "original_url"),
+    [
+        ("Type2", "https://tong.visitkorea.or.kr/cms/resource/47/winter.jpg"),
+        ("Type4", "https://tong.visitkorea.or.kr/cms/resource/47/winter.jpg"),
+        (None, "https://tong.visitkorea.or.kr/cms/resource/47/winter.jpg"),
+        ("Type3", "https://photos.example/cms/resource/47/winter.jpg"),
+        ("Type3", "https://tong.visitkorea.or.kr/archive/winter.jpg"),
+        ("Type3", None),
+    ],
+)
+def test_tourapi_event_rejects_images_without_licensed_official_original(license_code, original_url):
+    event = tourism_item({
+        "contentid": "1234567",
+        "firstimage": original_url,
+        "firstimage2": "https://tong.visitkorea.or.kr/cms/resource/47/winter-thumb.jpg",
         "cpyrhtDivCd": license_code,
     }, category="event")
 
-    if license_code == "Type1":
-        assert event["representative_image_url"] == "https://tong.visitkorea.or.kr/winter.jpg"
-        assert event["source_metadata"]["imageType"] == "photo"
-        assert event["source_metadata"]["imageCaption"] == "사진 출처: 한국관광공사 TourAPI"
-    else:
-        assert event["representative_image_url"] is None
-        assert "imageType" not in event["source_metadata"]
-        assert "imageCaption" not in event["source_metadata"]
+    assert event["representative_image_url"] is None
+    assert not {"imageType", "imageCaption", "imageAttribution"} & event["source_metadata"].keys()
 
 
 @pytest.mark.parametrize(
@@ -377,6 +403,49 @@ def test_tourapi_event_retains_organizer_guide_only_for_same_edition(same_editio
     assert row.starts_at == upstream_start
     assert row.source_metadata == (
         upstream_metadata | organizer_metadata if same_edition else upstream_metadata
+    )
+
+
+@pytest.mark.parametrize("same_edition", [True, False])
+def test_tourapi_event_retains_selected_image_only_for_same_edition(same_edition):
+    selected_url = "https://assets.sportspassport.kr/events/winter-photo.jpg"
+    selected_metadata = {
+        "imageEventDate": "2027-01-08",
+        "imageType": "photo",
+        "imageCaption": "지난 축제의 얼음낚시 현장",
+        "imageAttribution": {
+            "credit": "지역 사진작가",
+            "sourceUrl": "https://photo.example/winter-photo",
+            "license": "CC BY 4.0",
+            "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+            "reference": True,
+        },
+    }
+    row = SimpleNamespace(
+        external_id="1234567", source_metadata=selected_metadata,
+        representative_image_url=selected_url,
+    )
+
+    class Session:
+        async def scalars(self, _query):
+            return [row]
+
+        async def flush(self):
+            pass
+
+    upstream_url = "https://tong.visitkorea.or.kr/cms/resource/48/winter-festival.jpg"
+    event = tourism_item({
+        "contentid": row.external_id,
+        "eventstartdate": "20270108" if same_edition else "20280107",
+        "firstimage": upstream_url,
+        "cpyrhtDivCd": "Type3",
+    }, category="event")
+    upstream_metadata = event["source_metadata"]
+    asyncio.run(ActivityRepository(Session()).sync_changes("tourapi", [event], datetime(2026, 12, 5)))
+
+    assert row.representative_image_url == (selected_url if same_edition else upstream_url)
+    assert row.source_metadata == (
+        upstream_metadata | selected_metadata if same_edition else upstream_metadata
     )
 
 

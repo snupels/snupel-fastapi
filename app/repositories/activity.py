@@ -345,6 +345,15 @@ class ActivityRepository(CrudRepository):
                             key: getattr(row, key) for key in ("place_name", "address", "summary", "source_url")
                             if getattr(row, key, None) is not None
                         }
+            if source == "tourapi" and values["category"] == "event":
+                starts_at = values.get("starts_at")
+                if starts_at and starts_at.date().isoformat() == previous_metadata.get("imageEventDate"):
+                    values["representative_image_url"] = row.representative_image_url
+                    values["source_metadata"] = values["source_metadata"] | {
+                        key: previous_metadata[key]
+                        for key in ("imageEventDate", "imageAttribution", "imageCaption", "imageType")
+                        if key in previous_metadata
+                    }
             values = values | {
                 "source": source,
                 "last_synced_at": synced_at,
