@@ -540,25 +540,7 @@ def test_sports_dedup_never_hides_activity_used_by_a_stamp():
     assert duplicate_activity_ids(rows, {10}) == {11}
 
 
-def test_file_data_download_and_gangwon_sports_normalization():
-    class Response:
-        def __init__(self, *, text="", content=b""):
-            self.text = text
-            self.content = content
-
-    class Sync(TourismSync):
-        async def _download(self, url):
-            if url == "page":
-                return Response(text='{"contentUrl":"https://example.com/data.csv?a=1&amp;b=2"}')
-            assert url == "https://example.com/data.csv?a=1&b=2"
-            return Response(
-                content="상호,주소\n파도서프,강원특별자치도 양양군".encode("cp949")
-            )
-
-    assert asyncio.run(Sync(None, None, "key")._file_rows("page")) == [
-        {"상호": "파도서프", "주소": "강원특별자치도 양양군"}
-    ]
-
+def test_gangwon_sports_normalization():
     ski = ski_golf_item(
         {"업소명": "설원리조트", "주소": "강원특별자치도 평창군", "업태구분명": "스키장", "영업상태": "영업/정상"}
     )

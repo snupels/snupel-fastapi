@@ -8,6 +8,8 @@ import sys
 from datetime import date as calendar_date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from html import unescape
+from pathlib import Path
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -24,6 +26,25 @@ SKI_GOLF_DATA_URL = "https://www.data.go.kr/data/3045451/fileData.do"
 MARINE_DATA_URL = "https://www.data.go.kr/data/3045471/fileData.do"
 MARINE_FACILITY_DATA_URL = "https://www.data.go.kr/data/15111483/fileData.do"
 OXYGEN_ROAD_DATA_URL = "https://www.data.go.kr/data/3045500/fileData.do"
+ODCLOUD_API = "https://api.odcloud.kr/api"
+GANGWON_FILE_DATASETS = {
+    SKI_GOLF_DATA_URL: (
+        "3045451", "uddi:d293c815-7fbb-493d-b4aa-ab633f1f4a51",
+        {"업소명", "주소", "업태구분명", "영업상태"},
+    ),
+    MARINE_DATA_URL: (
+        "3045471", "uddi:6d7ebca1-79b7-49fd-8f4e-df0edc07dfc5",
+        {"상호", "주소", "시군"},
+    ),
+    MARINE_FACILITY_DATA_URL: (
+        "15111483", "uddi:e16ac283-544f-4259-945b-a5e6fb3026f1",
+        {"시설 코드", "시설 명", "업종", "주소", "위도", "경도"},
+    ),
+    OXYGEN_ROAD_DATA_URL: (
+        "3045500", "uddi:ec25b0d0-984a-4d87-bc39-cfc7fa1b39da",
+        {"길명칭", "시군명"},
+    ),
+}
 KAKAO_ADDRESS_URL = "https://dapi.kakao.com/v2/local/search/address.json"
 KAKAO_COORD_TO_ADDRESS_URL = "https://dapi.kakao.com/v2/local/geo/coord2address.json"
 SEOUL = ZoneInfo("Asia/Seoul")
@@ -566,7 +587,7 @@ def in_gangwon(row: dict) -> bool:
 
 class TourismSync:
     def __init__(self, client: httpx.AsyncClient, repository: ActivityRepository, key: str):
-        self.client, self.repository, self.key = client, repository, key
+        self.client, self.repository, self.key = client, repository, unquote(key.strip())
 
     async def _get(self, url: str, params: dict) -> dict:
         if not self.key:
@@ -602,33 +623,50 @@ class TourismSync:
                 return result
             page += 1
 
-    async def _download(self, url: str):
-        for attempt in range(3):
-            try:
-                response = await self.client.get(url)
-                if response.status_code == 429 or response.status_code >= 500:
-                    raise httpx.HTTPStatusError(
-                        "retryable", request=response.request, response=response
-                    )
-                response.raise_for_status()
-                return response
-            except httpx.HTTPError:
-                if attempt == 2:
-                    raise
-                await asyncio.sleep(2**attempt)
-        raise RuntimeError
-
     async def _file_rows(self, page_url: str) -> list[dict]:
-        page = await self._download(page_url)
-        match = re.search(r'"contentUrl"\s*:\s*"([^"]+)"', page.text)
-        if not match:
-            raise ValueError(f"data.go.kr download URL not found: {page_url}")
-        file_response = await self._download(unescape(match.group(1)))
-        try:
-            content = file_response.content.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            content = file_response.content.decode("cp949")
-        return list(csv.DictReader(io.StringIO(content)))
+        dataset, operation, columns = GANGWON_FILE_DATASETS[page_url]
+        snapshot_dir = os.getenv("TOURISM_CSV_DIR")
+        if snapshot_dir:
+            content = (Path(snapshot_dir) / f"{dataset}.csv").read_bytes()
+            try:
+                text = content.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = content.decode("cp949")
+            reader = csv.DictReader(io.StringIO(text), strict=True)
+            if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
+                raise ValueError(f"Invalid file-data CSV header for {dataset}")
+            rows = list(reader)
+            if any(None in row or None in row.values() for row in rows):
+                raise ValueError(f"Incomplete file-data CSV row for {dataset}")
+        else:
+            rows = await self._file_api_rows(f"{ODCLOUD_API}/{dataset}/v1/{operation}")
+
+        if any(not columns <= row.keys() for row in rows):
+            raise ValueError(f"Unexpected file-data columns for {dataset}")
+        return rows
+
+    async def _file_api_rows(self, url: str) -> list[dict]:
+        page, total, rows = 1, None, []
+        while True:
+            payload = await self._get(url, {"page": page, "perPage": 100, "returnType": "JSON"})
+            batch = payload.get("data")
+            page_total = payload.get("totalCount")
+            if (
+                type(page_total) is not int or page_total < 0
+                or payload.get("page") != page or payload.get("matchCount") != page_total
+                or (total is not None and total != page_total)
+                or not isinstance(batch, list)
+                or payload.get("currentCount") != len(batch)
+                or any(not isinstance(row, dict) for row in batch)
+                or len(rows) + len(batch) > page_total
+                or (not batch and len(rows) < page_total)
+            ):
+                raise ValueError(f"Incomplete file-data API snapshot on page {page}")
+            rows.extend(batch)
+            if len(rows) == page_total:
+                return rows
+            total = page_total
+            page += 1
 
     async def _fill_homepages(self, rows: list[dict], common: dict) -> list[dict]:
         semaphore = asyncio.Semaphore(8)
@@ -841,7 +879,7 @@ class TourismSync:
             try:
                 raw = await fetch()
                 if source == "gangwon_marine":
-                    raw = list({tuple(row.items()): row for row in raw}.values())
+                    raw = list({tuple(sorted(row.items())): row for row in raw}.values())
                 if source == "gangwon_marine_facility":
                     raw = [row for row in raw if "해양레저" in str(row.get("업종") or "")]
                 if gangwon_only:
