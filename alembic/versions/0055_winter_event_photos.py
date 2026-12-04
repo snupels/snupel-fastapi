@@ -139,7 +139,7 @@ PHOTOS = (
     _photo(
         "official_gangwon", "official-2027-pyeongchang-cross-country-fec", "2027-01-23",
         "olympic-cross-country-skier-22095232a1e3.jpg",
-        "2018 평창 동계올림픽 당시 크로스컨트리 스키 경기",
+        "크로스컨트리 스키 선수 케쿠옌 람",
         "Justhamade · Wikimedia Commons",
         "https://commons.wikimedia.org/wiki/File:Ke_Quyen_Lam_-_Olympic_Skate_Skier.jpg",
         "CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/",
