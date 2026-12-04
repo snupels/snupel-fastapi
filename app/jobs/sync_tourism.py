@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import csv
 import hashlib
@@ -5,7 +6,7 @@ import io
 import os
 import re
 import sys
-from datetime import date as calendar_date, datetime, timedelta
+from datetime import date as calendar_date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from html import unescape
 from pathlib import Path
@@ -929,8 +930,8 @@ class TourismSync:
         return result
 
 
-async def sync_tourism() -> dict[str, int]:
-    if datetime.now(SEOUL).hour < 8:
+async def sync_tourism(*, run_now: bool = False) -> dict[str, int]:
+    if not run_now and datetime.now(SEOUL).time() < time(8, 30):
         return {"deferred_until_0830": 1}
     key = os.getenv("DATA_GO_KR_SERVICE_KEY")
     async with SessionLocal() as session, httpx.AsyncClient(timeout=20) as client:
@@ -949,7 +950,10 @@ async def sync_tourism() -> dict[str, int]:
 
 
 async def main() -> None:
-    counts = await sync_tourism()
+    parser = argparse.ArgumentParser(description="Synchronize tourism data.")
+    parser.add_argument("--now", action="store_true", help="Run immediately, regardless of the 08:30 Asia/Seoul schedule.")
+    args = parser.parse_args()
+    counts = await sync_tourism(run_now=args.now)
     print(" ".join(f"{source}={count}" for source, count in counts.items()))
     if any(source.endswith("_unavailable") for source in counts):
         print("Tourism sync failed for one or more sources", file=sys.stderr)

@@ -1,17 +1,48 @@
 import asyncio
+import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from app.jobs import sync_tourism as sync_job
 from app.jobs.sync_tourism import MARINE_DATA_URL, SEOUL, TourismSync
 from app.repositories.activity import ActivityRepository
 from app.repositories.course import CourseRepository
 from app.repositories.me import MeRepository
 from app.repositories.stamp_submission import StampSubmissionRepository
 from app.repositories.stampbook import StampbookRepository
+
+
+@pytest.mark.parametrize(
+    ("hour", "minute", "args", "expected", "ran"),
+    [
+        (8, 29, [], "deferred_until_0830=1", False),
+        (8, 30, [], "tourapi=1", True),
+        (0, 42, ["--now"], "tourapi=1", True),
+    ],
+)
+def test_sync_cli_respects_schedule_unless_run_now(
+    monkeypatch, capsys, hour, minute, args, expected, ran
+):
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    clock = SimpleNamespace(now=lambda tz: datetime(2026, 12, 5, hour, minute, tzinfo=tz))
+    run = AsyncMock(return_value={"tourapi": 1})
+    monkeypatch.setattr(sync_job, "datetime", clock)
+    monkeypatch.setattr(sync_job, "SessionLocal", session)
+    monkeypatch.setattr(TourismSync, "run", run)
+    monkeypatch.setattr(sys, "argv", ["sync_tourism", *args])
+
+    asyncio.run(sync_job.main())
+
+    assert capsys.readouterr().out.strip() == expected
+    assert run.await_count == int(ran)
 
 
 def test_changed_list_updates_visible_rows_and_hides_showflag_zero(monkeypatch):

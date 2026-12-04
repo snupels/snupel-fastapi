@@ -115,11 +115,13 @@ uv run --env-file .env alembic stamp head
 
 추천용 운영시간 추가 조회는 하지 않습니다. AI 결과에도 가능한 식사·휴식 역할이 포함되어 있는지 확인하고, 누락되면 검증된 기본 조합으로 대체합니다. 운영 점검 워크플로는 양양 해양레저 반복·강릉·원주 골프 조건으로 공개 장소 데이터만 읽어 확인합니다.
 
-공공데이터포털 키를 `DATA_GO_KR_SERVICE_KEY`에 설정한 뒤 실행합니다.
+공공데이터포털 키를 `DATA_GO_KR_SERVICE_KEY`에 설정한 뒤 수동 동기화를 실행합니다.
 
 ```bash
-uv run --env-file .env python -m app.jobs.sync_tourism
+uv run --env-file .env python -m app.jobs.sync_tourism --now
 ```
+
+`--now`를 생략하면 한국 시간 08:30부터 동기화를 실행할 수 있습니다.
 
 동기화 작업은 국문 TourAPI, 두루누비, 강원도 스포츠 관련 파일 데이터를 읽어 `activities` 데이터를 보강합니다. 기존 산림청 산 목록 API는 폐기되어 더 이상 호출하지 않으며, 해당 캐시 행은 연결된 기록을 보존한 채 비활성화합니다. 국문 TourAPI는 첫 실행에 관광정보 동기화 목록 전체를 대조하고, 이후 매일 한국 시간 전일 `modifiedtime`의 변경분을 반영합니다. 실패한 날짜는 다음 실행에서 순서대로 재처리합니다. `showflag=0`인 콘텐츠는 사용자 화면에서 숨깁니다. 다른 소스는 검증된 전체 목록을 받은 경우에만 해당 소스의 DB 행을 대조합니다. Kakao REST API 키가 있으면 주소와 좌표 보정에도 사용합니다.
 
@@ -150,7 +152,7 @@ API 대신 포털에서 받은 원문 CSV를 사용하려면 배포 경로 밖�
 1. `.env`의 `DATABASE_URL`에는 DB 인증서에 등록된 호스트 이름을, `DATABASE_SSL_CA`에는 해당 인증서의 CA 파일을 지정합니다.
 2. Deploy 워크플로를 실행하면 `alembic upgrade head`가 스키마와 기본 데이터(스탬프 카탈로그·미션 등)를 만듭니다.
 3. 공개 스탬프 90개는 API의 `/stamps/`에서 제공합니다.
-4. 관광 데이터 첫 동기화를 실행합니다: `uv run --env-file .env python -m app.jobs.sync_tourism`
+4. `uv run --env-file .env python -m app.jobs.sync_tourism --now`로 관광 데이터를 처음 동기화합니다.
 
 ## 관리자 화면
 
