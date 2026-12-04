@@ -54,7 +54,8 @@ uv run --env-file .env uvicorn app.main:app --reload --port 8000
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth 설정. |
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | Kakao OAuth 설정. `KAKAO_CLIENT_ID`는 관광 데이터 주소·좌표 보완에도 사용됩니다. |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | 관리자 로그인 OTP, 계정 찾기, 비밀번호 재설정 메일 발송 설정. |
-| `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 관광·날씨 API 인증키. |
+| `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 관광·날씨·강원 파일데이터 Open API 인증키. |
+| `TOURISM_CSV_DIR` | 강원 파일데이터를 직접 받은 CSV로 동기화할 때 쓰는 서버 디렉터리. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODEL` | AI 코스 추천에 사용할 OpenRouter 설정. 키가 없으면 서비스의 fallback 추천 로직을 사용합니다. |
 | `OCI_OBJECT_STORAGE_CONFIG`, `OCI_OBJECT_STORAGE_NAMESPACE`, `OCI_OBJECT_STORAGE_BUCKET` | OCI API 서명 키 설정 파일의 경로, Object Storage 네임스페이스, 비공개 업로드 버킷입니다. 설정 파일은 전용 IAM 사용자의 `DEFAULT` 프로필을 사용합니다. |
 | `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 기존 S3 호환 저장소를 사용하는 배포에서 설정합니다. |
@@ -114,13 +115,19 @@ uv run --env-file .env alembic stamp head
 
 추천용 운영시간 추가 조회는 하지 않습니다. AI 결과에도 가능한 식사·휴식 역할이 포함되어 있는지 확인하고, 누락되면 검증된 기본 조합으로 대체합니다. 운영 점검 워크플로는 양양 해양레저 반복·강릉·원주 골프 조건으로 공개 장소 데이터만 읽어 확인합니다.
 
-공공데이터포털 키를 `DATA_GO_KR_SERVICE_KEY`에 설정한 뒤 실행합니다.
+공공데이터포털 키를 `DATA_GO_KR_SERVICE_KEY`에 설정한 뒤 수동 동기화를 실행합니다.
 
 ```bash
-uv run --env-file .env python -m app.jobs.sync_tourism
+uv run --env-file .env python -m app.jobs.sync_tourism --now
 ```
 
+`--now`를 생략하면 한국 시간 08:30부터 동기화를 실행할 수 있습니다.
+
 동기화 작업은 국문 TourAPI, 두루누비, 강원도 스포츠 관련 파일 데이터를 읽어 `activities` 데이터를 보강합니다. 기존 산림청 산 목록 API는 폐기되어 더 이상 호출하지 않으며, 해당 캐시 행은 연결된 기록을 보존한 채 비활성화합니다. 국문 TourAPI는 첫 실행에 관광정보 동기화 목록 전체를 대조하고, 이후 매일 한국 시간 전일 `modifiedtime`의 변경분을 반영합니다. 실패한 날짜는 다음 실행에서 순서대로 재처리합니다. `showflag=0`인 콘텐츠는 사용자 화면에서 숨깁니다. 다른 소스는 검증된 전체 목록을 받은 경우에만 해당 소스의 DB 행을 대조합니다. Kakao REST API 키가 있으면 주소와 좌표 보정에도 사용합니다.
+
+강원 파일데이터 4종은 해당 자료의 **오픈 API** 탭에서 각각 활용신청한 뒤 같은 인증키로 가져옵니다. 자료 번호는 스키장·골프장 `3045451`, 해양레저업체 `3045471`, 해양레저관광시설 `15111483`, 산소길 `3045500`입니다. 해양레저업체는 상호·시군·주소를 제공하는 엔드포인트를 사용합니다.
+
+API 대신 포털에서 받은 원문 CSV를 사용하려면 배포 경로 밖에 디렉터리를 만들고, 원문을 `3045451.csv`, `3045471.csv`, `15111483.csv`, `3045500.csv`로 저장한 뒤 `TOURISM_CSV_DIR`에 경로를 지정합니다. 파일을 다시 내려받아 교체하면 다음 동기화 때 반영됩니다. 설정한 디렉터리에서 파일이 없거나 불완전하면 해당 소스의 기존 데이터를 보존하고 오류를 기록합니다.
 
 소스별 마지막 성공 날짜·시각, 건수, 최근 오류는 `sync_state` 테이블과 `/admin/tourism-sync`에서 확인할 수 있습니다. 한 소스가 실패해도 다른 소스의 성공분은 저장되며, CLI 작업은 실패한 소스가 있으면 종료 코드 1을 반환합니다. `MAIL_*`와 `ADMIN_EMAILS`가 설정되어 있으면 실패 알림을 관리자에게 보냅니다. 마이그레이션을 적용한 뒤 첫 동기화를 실행하세요. 실행 전후 `sync_state`와 `activities`의 소스별 건수를 비교하고, `/admin/tourism-sync`에서 오류를 확인하세요.
 
@@ -145,7 +152,7 @@ uv run --env-file .env python -m app.jobs.sync_tourism
 1. `.env`의 `DATABASE_URL`에는 DB 인증서에 등록된 호스트 이름을, `DATABASE_SSL_CA`에는 해당 인증서의 CA 파일을 지정합니다.
 2. Deploy 워크플로를 실행하면 `alembic upgrade head`가 스키마와 기본 데이터(스탬프 카탈로그·미션 등)를 만듭니다.
 3. 공개 스탬프 90개는 API의 `/stamps/`에서 제공합니다.
-4. 관광 데이터 첫 동기화를 실행합니다: `uv run --env-file .env python -m app.jobs.sync_tourism`
+4. `uv run --env-file .env python -m app.jobs.sync_tourism --now`로 관광 데이터를 처음 동기화합니다.
 
 ## 관리자 화면
 
