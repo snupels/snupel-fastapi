@@ -60,9 +60,9 @@ uv run --env-file .env uvicorn app.main:app --reload --port 8000
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | 관리자 로그인 OTP, 계정 찾기, 비밀번호 재설정 메일 발송 설정. |
 | `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 관광·날씨 API 인증키. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODEL` | AI 코스 추천에 사용할 OpenRouter 설정. 키가 없으면 서비스의 fallback 추천 로직을 사용합니다. |
-| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 인증 사진과 프로필 이미지는 비공개 버킷에 보관합니다. Cloudflare R2는 `S3_ENDPOINT_URL=https://<계정 ID>.r2.cloudflarestorage.com`과 `S3_REGION=auto`를 사용합니다. R2 업로드 URL은 요청한 이미지 형식과 파일 크기(최대 10 MiB)를 서명합니다. |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 인증 사진과 프로필 이미지는 비공개 OCI Object Storage 버킷에 보관합니다. `S3_ENDPOINT_URL`은 `https://<namespace>.compat.objectstorage.<region>.oci.customer-oci.com`이며, `S3_REGION`은 버킷의 OCI 리전입니다. 키 두 개는 OCI IAM에서 발급한 Customer Secret Key의 Access Key와 Secret Key를 사용합니다. |
 | `LOCAL_STORAGE_DIR`, `LOCAL_STORAGE_BASE_URL` | 서버에서 인증 사진과 프로필 이미지를 보관할 때 씁니다. 쓰기 가능한 비공개 디렉터리(예: `/var/lib/snupel-fastapi`)와 API HTTPS 주소를 지정합니다. 로컬 저장소를 켜면 S3 설정은 사용하지 않습니다. |
-| `STAMP_IMAGE_BUCKET`, `STAMP_IMAGE_BASE_URL` | 공개 스탬프 SVG만 담는 별도 버킷과 공개 도메인(`https://assets.sportspassport.kr`)입니다. R2 연결 시 두 값을 설정하고, S3 호환 키에 두 버킷의 객체 읽기·쓰기 권한을 부여합니다. |
+| `STAMP_IMAGE_BUCKET`, `STAMP_IMAGE_BASE_URL` | 공개 스탬프 SVG는 API에서 제공하므로 `STAMP_IMAGE_BASE_URL=https://api.sportspassport.kr`만 설정하면 됩니다. 별도 공개 버킷을 운영할 때만 `STAMP_IMAGE_BUCKET`을 함께 설정합니다. |
 
 `MAIL_HOST`와 `MAIL_PORT`의 기본값은 각각 `smtp.daum.net`, `465`입니다.
 
@@ -131,23 +131,21 @@ uv run --env-file .env python -m app.jobs.sync_tourism
 
 ## 운영 배포
 
-Ubuntu 서버에서 API는 systemd로 실행하며 DB는 MySQL을 사용합니다. `api.sportspassport.kr`은 Cloudflare 프록시를 거쳐 서버의 nginx(Cloudflare Origin CA 인증서, SSL 모드 Full (strict))로 들어오고, nginx가 요청을 `127.0.0.1:8000`의 uvicorn으로 넘깁니다.
+기존 OCI Ubuntu 서버에서 API는 전용 `snupel` 사용자로 실행됩니다. `api.sportspassport.kr`은 Cloudflare 프록시와 nginx를 거쳐 `127.0.0.1:8001`의 uvicorn으로 연결됩니다. nginx에는 Cloudflare Origin CA 인증서를 두고 SSL 모드는 Full (strict)로 설정합니다.
 
-서버에 이미지를 저장할 경우 `LOCAL_STORAGE_DIR=/var/lib/snupel-fastapi`와 `LOCAL_STORAGE_BASE_URL=https://api.sportspassport.kr`을 설정합니다. 인증·프로필 사진의 업로드와 조회에는 10분 동안 유효한 서명 URL을 사용합니다. `/api/storage/`에는 10 MiB 요청 제한을 적용하고, 쿼리의 서명이 로그에 남지 않도록 nginx와 uvicorn의 해당 요청 로그를 끕니다. 공개 스탬프 SVG는 API의 `/stamps/`에서 제공하므로 `STAMP_IMAGE_BASE_URL=https://api.sportspassport.kr`을 설정하면 됩니다.
+사진은 OCI Object Storage의 비공개 Standard 버킷 `snupel-uploads`에 저장합니다. `LOCAL_STORAGE_DIR`은 비워 두고, S3 호환 주소와 Tokyo 리전(`ap-tokyo-1`), 해당 버킷에 권한이 있는 IAM 키를 설정합니다. 브라우저는 파일 형식과 크기(최대 10 MiB)를 담은 서명 PUT URL로 직접 업로드합니다. OCI Object Storage의 CORS 응답은 서비스에서 정하므로 버킷 CORS 정책을 따로 작성할 필요가 없습니다. 읽기 URL도 10분 뒤 만료됩니다.
 
-- `deploy/oci/bootstrap.sh`: 새 인스턴스 1회 설정. nginx·uv 설치, OCI 기본 iptables 규칙에 80/443 허용 추가.
-- `deploy/nginx/api.sportspassport.kr.conf`: API 리버스 프록시. 배포 전에 `/etc/ssl/cloudflare/api.sportspassport.kr.pem`과 `.key`에 인증서와 키를 설치합니다.
-- `deploy/snupel-fastapi.service`: API 서버 systemd 서비스 (loopback 바인딩)
-- `deploy/snupel-tourism-sync.service`: 관광 데이터 동기화 1회 실행 서비스
-- `deploy/snupel-tourism-sync.timer`: 매일 한국 시간 08:30 동기화 타이머
-
-`main`에 반영하거나 수동 실행하면 `.github/workflows/deploy.yml`이 `ruff`·`pytest`를 통과한 코드를 SSH로 서버에 배포하고, 의존성 동기화·Alembic 적용 후 API 서비스와 관광 데이터 타이머를 재시작합니다. 필요한 GitHub secrets는 `SSH_HOST`, `SSH_USER`(`ubuntu`), `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`, `DEPLOY_PATH`(`/home/ubuntu/snupel-fastapi`)와 OAuth 값입니다. 서버의 `.env`는 배포 파일 동기화 대상에서 제외됩니다. 정적 프론트엔드는 프론트엔드 저장소에서 Cloudflare Workers로 배포합니다.
+- `deploy/oci/bootstrap.sh`는 새 전용 인스턴스의 초기 설정에만 사용합니다. 기존 공유 서버의 패키지, 방화벽, nginx 구성은 관리자가 확인합니다.
+- 관리자가 최초 1회 nginx 사이트와 systemd 서비스를 설치합니다. Origin CA 인증서와 키 경로는 `/etc/ssl/cloudflare/api.sportspassport.kr.pem`과 `.key`입니다.
+- `deploy/snupel-tourism-sync.timer`는 매일 한국 시간 08:30에 관광 데이터를 동기화합니다. 관리자가 타이머를 활성화합니다.
+- `main`에 반영하거나 수동으로 실행하면 GitHub Actions가 테스트 후 `/home/snupel/snupel-fastapi`에 배포합니다. 서버의 `.env`와 가상 환경은 파일 동기화 대상에서 제외합니다. 배포 과정에서는 의존성을 설치하고 마이그레이션을 적용한 뒤 API 서비스만 재시작합니다.
+- GitHub에는 `SSH_HOST`, `SSH_USER=snupel`, 전용 `SSH_PRIVATE_KEY`, 서버 주소와 일치하는 `SSH_KNOWN_HOSTS`, `DEPLOY_PATH=/home/snupel/snupel-fastapi`를 등록합니다. 기존 OAuth 시크릿은 배포 중 SSH로 서버의 `.env`에 전달합니다. 배포 사용자는 `sudo -n /usr/bin/systemctl restart snupel-fastapi.service`만 허용받으면 됩니다. DB CA 파일은 배포 경로 밖에 둡니다.
 
 ### 빈 DB에서 시작하기
 
 1. `.env`의 `DATABASE_URL`에는 DB 인증서에 등록된 호스트 이름을, `DATABASE_SSL_CA`에는 해당 인증서의 CA 파일을 지정합니다.
 2. Deploy 워크플로를 실행하면 `alembic upgrade head`가 스키마와 기본 데이터(스탬프 카탈로그·미션 등)를 만듭니다.
-3. 스탬프는 API의 `/stamps/`에서 제공됩니다. R2를 사용할 경우 `uv run --env-file .env python -m scripts.upload_stamp_catalog app/static/stamps`로 업로드합니다.
+3. 공개 스탬프 90개는 API의 `/stamps/`에서 제공합니다.
 4. 관광 데이터 첫 동기화를 실행합니다: `uv run --env-file .env python -m app.jobs.sync_tourism`
 
 ## 관리자 화면

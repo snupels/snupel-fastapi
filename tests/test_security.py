@@ -46,6 +46,9 @@ def test_oauth_ignores_unverified_provider_email(monkeypatch):
 def test_systemd_services_drop_privileges():
     for path in ("deploy/snupel-fastapi.service", "deploy/snupel-tourism-sync.service"):
         service = open(path, encoding="utf-8").read()
+        assert "User=snupel\nGroup=snupel" in service
+        assert "WorkingDirectory=/home/snupel/snupel-fastapi" in service
+        assert "EnvironmentFile=/home/snupel/snupel-fastapi/.env" in service
         assert "NoNewPrivileges=true" in service
         assert "ProtectSystem=strict" in service
         assert "ProtectHome=read-only" in service
@@ -54,10 +57,10 @@ def test_systemd_services_drop_privileges():
 
 def test_api_service_listens_only_behind_the_reverse_proxy():
     service = open("deploy/snupel-fastapi.service", encoding="utf-8").read()
-    assert "--host 127.0.0.1 --port 8000" in service
+    assert "--host 127.0.0.1 --port 8001" in service
     assert "--forwarded-allow-ips 127.0.0.1" in service
     nginx = open("deploy/nginx/api.sportspassport.kr.conf", encoding="utf-8").read()
-    assert "proxy_pass http://127.0.0.1:8000;" in nginx
+    assert nginx.count("proxy_pass http://127.0.0.1:8001;") == 2
     assert "server_name api.sportspassport.kr;" in nginx
 
 

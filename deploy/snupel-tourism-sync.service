@@ -4,11 +4,11 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-User=ubuntu
-Group=ubuntu
-WorkingDirectory=/home/ubuntu/snupel-fastapi
-EnvironmentFile=/home/ubuntu/snupel-fastapi/.env
-ExecStart=/home/ubuntu/snupel-fastapi/.venv/bin/python -m app.jobs.sync_tourism
+User=snupel
+Group=snupel
+WorkingDirectory=/home/snupel/snupel-fastapi
+EnvironmentFile=/home/snupel/snupel-fastapi/.env
+ExecStart=/home/snupel/snupel-fastapi/.venv/bin/python -m app.jobs.sync_tourism
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# One-time setup for a fresh OCI Compute instance (Canonical Ubuntu 24.04, user "ubuntu").
-# Run on the instance:  bash bootstrap.sh
-# Afterwards, put .env in /home/ubuntu/snupel-fastapi and the Cloudflare Origin CA
-# certificate in /etc/ssl/cloudflare/, then run the GitHub "Deploy" workflow.
+# One-time host setup for a fresh OCI Ubuntu 24.04 instance. Shared hosts use their
+# administrator's existing package, firewall, and nginx setup.
+# Put .env under /home/snupel/snupel-fastapi, then install the units and API site
+# as an administrator before running the GitHub "Deploy" workflow.
 set -euo pipefail
 
-APP_DIR=/home/ubuntu/snupel-fastapi
+APP_USER=snupel
+APP_DIR=/home/snupel/snupel-fastapi
 
 sudo apt-get update
 sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
@@ -20,13 +21,14 @@ for port in 443 80; do
 done
 sudo netfilter-persistent save
 
-# uv is what the deploy workflow calls (~/.local/bin/uv).
-if ! test -x "$HOME/.local/bin/uv"; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
+if ! id "$APP_USER" >/dev/null 2>&1; then
+  sudo useradd --create-home --user-group --shell /bin/bash "$APP_USER"
+fi
+if ! sudo -u "$APP_USER" test -x /home/snupel/.local/bin/uv; then
+  curl -LsSf https://astral.sh/uv/install.sh | sudo -H -u "$APP_USER" sh
 fi
 
-mkdir -p "$APP_DIR"
-chmod 700 "$APP_DIR"
+sudo install -d -m 700 -o "$APP_USER" -g "$APP_USER" "$APP_DIR"
 sudo install -d -m 700 /etc/ssl/cloudflare
 
 # Trust the visitor IP header only from Cloudflare's published networks.
@@ -39,7 +41,5 @@ done
 printf '%s\n' 'real_ip_header CF-Connecting-IP;' >> "$real_ip_conf"
 sudo install -m 644 "$real_ip_conf" /etc/nginx/conf.d/cloudflare-real-ip.conf
 
-# The Deploy workflow installs the API site after the certificate is present.
-sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t
 sudo systemctl reload nginx

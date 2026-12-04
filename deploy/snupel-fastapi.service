@@ -4,11 +4,11 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=ubuntu
-Group=ubuntu
-WorkingDirectory=/home/ubuntu/snupel-fastapi
-EnvironmentFile=/home/ubuntu/snupel-fastapi/.env
-ExecStart=/home/ubuntu/snupel-fastapi/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
+User=snupel
+Group=snupel
+WorkingDirectory=/home/snupel/snupel-fastapi
+EnvironmentFile=/home/snupel/snupel-fastapi/.env
+ExecStart=/home/snupel/snupel-fastapi/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
 StateDirectory=snupel-fastapi
 StateDirectoryMode=0700
 Restart=on-failure

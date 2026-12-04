@@ -1345,10 +1345,22 @@ def test_proof_storage_validates_uploaded_object_metadata():
     assert error.value.status == 400
 
 
-def test_proof_storage_issues_presigned_put_for_s3_compatible_endpoint(monkeypatch):
+@pytest.mark.parametrize(
+    ("endpoint", "region", "expected_region"),
+    [
+        ("https://account.r2.cloudflarestorage.com", None, "auto"),
+        ("https://namespace.compat.objectstorage.ap-tokyo-1.oci.customer-oci.com", "ap-tokyo-1", "ap-tokyo-1"),
+    ],
+)
+def test_proof_storage_issues_presigned_put_for_s3_compatible_endpoint(
+    monkeypatch, endpoint, region, expected_region
+):
     monkeypatch.setenv("S3_BUCKET", "snupel-uploads")
-    monkeypatch.setenv("S3_ENDPOINT_URL", "https://account.r2.cloudflarestorage.com")
-    monkeypatch.delenv("S3_REGION", raising=False)
+    monkeypatch.setenv("S3_ENDPOINT_URL", endpoint)
+    if region:
+        monkeypatch.setenv("S3_REGION", region)
+    else:
+        monkeypatch.delenv("S3_REGION", raising=False)
     monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
     monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
 
@@ -1358,11 +1370,9 @@ def test_proof_storage_issues_presigned_put_for_s3_compatible_endpoint(monkeypat
     assert upload["fields"] == {}
     assert upload["headers"] == {"Content-Type": "image/png"}
     assert upload["object_key"].startswith("proofs/1/2/")
-    assert upload["upload_url"].startswith(
-        "https://account.r2.cloudflarestorage.com/snupel-uploads/proofs/1/2/"
-    )
+    assert upload["upload_url"].startswith(f"{endpoint}/snupel-uploads/proofs/1/2/")
     assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in upload["upload_url"]
-    assert "%2Fauto%2Fs3%2F" in upload["upload_url"]
+    assert f"%2F{expected_region}%2Fs3%2F" in upload["upload_url"]
     assert "X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost" in upload["upload_url"]
     assert "x-amz-checksum" not in upload["upload_url"].lower()
     assert ProofStorage().profile_upload(7, "image/png", 42)["object_key"].startswith("profiles/7/")

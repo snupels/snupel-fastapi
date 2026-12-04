@@ -103,7 +103,7 @@ def get_local_storage() -> LocalProofStorage | None:
 
 
 def s3_client():
-    """Build a client for AWS S3 or an S3-compatible store such as Cloudflare R2."""
+    """Build a client for AWS S3 or an S3-compatible store such as OCI Object Storage."""
     endpoint_url = os.getenv("S3_ENDPOINT_URL") or None
     return boto3.client(
         "s3",

@@ -267,8 +267,10 @@ def test_deploy_does_not_fail_when_an_external_tourism_source_is_unavailable():
     workflow = Path(".github/workflows/deploy.yml").read_text(encoding="utf-8")
     assert "bash deploy/oci/deploy.sh" in workflow
     deploy = Path("deploy/oci/deploy.sh").read_text(encoding="utf-8")
-    assert "systemctl restart snupel-fastapi snupel-tourism-sync.timer" in deploy
-    assert "systemctl restart snupel-tourism-sync.service" not in deploy
+    assert [line for line in deploy.splitlines() if line.startswith("sudo ")] == [
+        "sudo -n /usr/bin/systemctl restart snupel-fastapi.service"
+    ]
+    assert "http://127.0.0.1:8001/api/health" in deploy
 
 
 def test_incomplete_api_page_is_rejected():
