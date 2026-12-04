@@ -1,6 +1,6 @@
 [Unit]
 Description=Sync Snupel tourism data
-After=network-online.target mysql.service
+After=network-online.target
 
 [Service]
 Type=oneshot

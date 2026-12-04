@@ -52,6 +52,15 @@ def test_systemd_services_drop_privileges():
         assert "CapabilityBoundingSet=" in service
 
 
+def test_api_service_listens_only_behind_the_reverse_proxy():
+    service = open("deploy/snupel-fastapi.service", encoding="utf-8").read()
+    assert "--host 127.0.0.1 --port 8000" in service
+    assert "--forwarded-allow-ips 127.0.0.1" in service
+    nginx = open("deploy/nginx/api.sportspassport.kr.conf", encoding="utf-8").read()
+    assert "proxy_pass http://127.0.0.1:8000;" in nginx
+    assert "server_name api.sportspassport.kr;" in nginx
+
+
 def test_database_tls_configuration(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.delenv("DATABASE_SSL_CA", raising=False)

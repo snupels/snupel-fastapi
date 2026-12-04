@@ -265,8 +265,10 @@ def test_inactive_activities_remain_in_private_history_but_not_public_detail():
 
 def test_deploy_does_not_fail_when_an_external_tourism_source_is_unavailable():
     workflow = Path(".github/workflows/deploy.yml").read_text(encoding="utf-8")
-    assert "systemctl restart snupel-fastapi snupel-tourism-sync.timer" in workflow
-    assert "systemctl restart snupel-tourism-sync.service" not in workflow
+    assert "bash deploy/oci/deploy.sh" in workflow
+    deploy = Path("deploy/oci/deploy.sh").read_text(encoding="utf-8")
+    assert "systemctl restart snupel-fastapi snupel-tourism-sync.timer" in deploy
+    assert "systemctl restart snupel-tourism-sync.service" not in deploy
 
 
 def test_incomplete_api_page_is_rejected():

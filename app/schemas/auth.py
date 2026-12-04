@@ -181,11 +181,16 @@ class ProfileUpdateRequest(MemberAddressInput):
 
 class ProfileUploadRequest(Dto):
     content_type: str = Field(validation_alias="contentType")
+    content_length: int | None = Field(
+        default=None, strict=True, validation_alias=AliasChoices("contentLength", "content_length")
+    )
 
 
 class ProfileUploadResponse(Dto):
     upload_url: str = Field(serialization_alias="uploadUrl")
+    method: Literal["POST", "PUT"] = "POST"
     fields: dict[str, str]
+    headers: dict[str, str] = Field(default_factory=dict)
     object_key: str = Field(serialization_alias="objectKey")
     expires_in: int = Field(serialization_alias="expiresIn")
 

@@ -31,3 +31,5 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run pytest
+      - name: Migrate disposable MySQL database from scratch
+        run: DATABASE_URL="$TEE_TEST_MYSQL_URL" uv run alembic upgrade head

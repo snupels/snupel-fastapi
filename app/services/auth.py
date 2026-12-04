@@ -263,10 +263,10 @@ class AuthService:
             raise
         return self._user(updated)
 
-    async def profile_upload(self, actor: LoginUser, content_type: str):
+    async def profile_upload(self, actor: LoginUser, content_type: str, content_length: int | None):
         if not self.storage:
             raise ApiError(503, "storage_unavailable", "Profile image storage is unavailable.")
-        return self.storage.profile_upload(actor.id, content_type)
+        return self.storage.profile_upload(actor.id, content_type, content_length)
 
     @staticmethod
     def _code_hash(email: str, code: str) -> str:

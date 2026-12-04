@@ -60,8 +60,8 @@ uv run --env-file .env uvicorn app.main:app --reload --port 8000
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | 관리자 로그인 OTP, 계정 찾기, 비밀번호 재설정 메일 발송 설정. |
 | `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 관광·날씨 API 인증키. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODEL` | AI 코스 추천에 사용할 OpenRouter 설정. 키가 없으면 서비스의 fallback 추천 로직을 사용합니다. |
-| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 인증 사진과 프로필 이미지 업로드 URL 발급에 사용할 S3 호환 스토리지 설정. AWS에서 인스턴스 역할을 사용할 때는 액세스 키 두 값을 비워 둡니다. |
-| `STAMP_IMAGE_BASE_URL` | 스탬프 이미지가 CloudFront 같은 별도 도메인으로 제공될 때 쓰는 공개 base URL. |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 인증 사진과 프로필 이미지는 비공개 버킷에 보관합니다. Cloudflare R2는 `S3_ENDPOINT_URL=https://<계정 ID>.r2.cloudflarestorage.com`과 `S3_REGION=auto`를 사용합니다. R2 업로드 URL은 요청한 이미지 형식과 파일 크기(최대 10 MiB)를 서명합니다. |
+| `STAMP_IMAGE_BUCKET`, `STAMP_IMAGE_BASE_URL` | 공개 스탬프 SVG만 담는 별도 버킷과 공개 도메인(`https://assets.sportspassport.kr`)입니다. R2 연결 시 두 값을 설정하고, S3 호환 키에 두 버킷의 객체 읽기·쓰기 권한을 부여합니다. |
 
 `MAIL_HOST`와 `MAIL_PORT`의 기본값은 각각 `smtp.daum.net`, `465`입니다.
 
@@ -128,13 +128,24 @@ uv run --env-file .env python -m app.jobs.sync_tourism
 
 장소 데이터의 원문 주소는 DB에 보존합니다. 응답 주소와 주소 검색에서는 확인된 행정구역 오기 `강월특별자치도`를 `강원특별자치도`로 표시합니다. 탐색·상세·지도·추천 조회는 주소 또는 시군이 명시적으로 강원도 밖인 항목을 페이지네이션 전에 제외합니다. 두루누비 수집도 설명문에 포함된 ‘강원’보다 실제 행정구역 주소를 우선합니다. 리틀코브·모쿠서프·포이푸·이스트사이드·포인트브레이크·서프스타의 확인된 이름 변형은 상세주소(층 포함)가 일치할 때만 하나로 표시하며, 스탬프 연결 항목을 우선합니다. 이 조회 규칙은 원문 행·스탬프·인증 기록을 삭제하거나 재배정하지 않습니다.
 
-운영 서버 예시는 `deploy/`에 있습니다.
+## 운영 배포 (OCI + Cloudflare)
 
-- `deploy/snupel-fastapi.service`: API 서버 systemd 서비스
+API 서버는 OCI Compute 인스턴스(Ubuntu, `ubuntu` 사용자)에서 systemd로 실행하고, DB는 OCI MySQL HeatWave, 업로드 이미지는 Cloudflare R2에 둡니다. `api.sportspassport.kr`은 Cloudflare 프록시 DNS를 거쳐 인스턴스의 nginx(Cloudflare Origin CA 인증서, SSL 모드 Full (strict))로 들어오고, nginx가 `127.0.0.1:8000`의 uvicorn으로 넘깁니다.
+
+- `deploy/oci/bootstrap.sh`: 새 인스턴스 1회 설정. nginx·uv 설치, OCI 기본 iptables 규칙에 80/443 허용 추가.
+- `deploy/nginx/api.sportspassport.kr.conf`: API 리버스 프록시. 배포 전에 `/etc/ssl/cloudflare/api.sportspassport.kr.pem`과 `.key`에 인증서와 키를 설치합니다.
+- `deploy/snupel-fastapi.service`: API 서버 systemd 서비스 (loopback 바인딩)
 - `deploy/snupel-tourism-sync.service`: 관광 데이터 동기화 1회 실행 서비스
 - `deploy/snupel-tourism-sync.timer`: 매일 한국 시간 08:30 동기화 타이머
 
-`main`에 반영하거나 수동 실행하면 `.github/workflows/deploy.yml`이 `ruff`·`pytest`를 통과한 코드를 서버에 배포하고, 의존성 동기화·Alembic 적용 후 API 서비스와 관광 데이터 타이머를 재시작합니다. 운영 DB는 RDS에 있으며 스키마 변경은 이 저장소의 Alembic으로 적용합니다. 서버의 `.env`는 배포 파일 동기화 대상에서 제외되고, DB 백업은 RDS에서 관리합니다. 정적 프론트엔드 배포는 이 워크플로에 포함되지 않습니다.
+`main`에 반영하거나 수동 실행하면 `.github/workflows/deploy.yml`이 `ruff`·`pytest`를 통과한 코드를 SSH로 인스턴스에 배포하고, 의존성 동기화·Alembic 적용 후 API 서비스와 관광 데이터 타이머를 재시작합니다. 필요한 GitHub secrets는 `SSH_HOST`, `SSH_USER`(`ubuntu`), `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`, `DEPLOY_PATH`(`/home/ubuntu/snupel-fastapi`)와 OAuth 값입니다. 서버의 `.env`는 배포 파일 동기화 대상에서 제외됩니다. DB 백업은 HeatWave 자동 백업으로 관리합니다. 정적 프론트엔드는 프론트엔드 저장소에서 Cloudflare Workers로 배포합니다.
+
+### 빈 DB에서 시작하기
+
+1. `.env`의 `DATABASE_URL`에는 DB 인증서에 등록된 사설 호스트 이름을, `DATABASE_SSL_CA`에는 해당 인증서의 CA 파일을 지정합니다.
+2. Deploy 워크플로를 실행하면 `alembic upgrade head`가 스키마와 기본 데이터(스탬프 카탈로그·미션 등)를 만듭니다.
+3. 스탬프 이미지를 R2에 올립니다: `uv run --env-file .env python -m scripts.upload_stamp_catalog app/static/stamps`
+4. 관광 데이터 첫 동기화를 실행합니다: `uv run --env-file .env python -m app.jobs.sync_tourism`
 
 ## 관리자 화면
 
@@ -185,7 +196,7 @@ app/
 └── main.py        # FastAPI 앱 생성과 라우터 등록
 
 alembic/           # DB 마이그레이션
-deploy/            # systemd 배포 예시
+deploy/            # OCI 인스턴스 설정, nginx, systemd 배포 파일
 tests/             # pytest 테스트
 ```
 

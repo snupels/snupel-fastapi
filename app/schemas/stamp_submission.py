@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 
@@ -15,11 +15,16 @@ class UploadUrlRequest(Dto):
     content_type: str = Field(
         validation_alias=AliasChoices("contentType", "content_type")
     )
+    content_length: int | None = Field(
+        default=None, strict=True, validation_alias=AliasChoices("contentLength", "content_length")
+    )
 
 
 class UploadUrlResponse(Dto):
     upload_url: str = Field(serialization_alias="uploadUrl")
+    method: Literal["POST", "PUT"] = "POST"
     fields: dict[str, str]
+    headers: dict[str, str] = Field(default_factory=dict)
     object_key: str = Field(serialization_alias="objectKey")
     expires_in: int = Field(serialization_alias="expiresIn")
 

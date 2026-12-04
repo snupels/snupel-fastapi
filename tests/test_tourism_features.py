@@ -1344,6 +1344,48 @@ def test_proof_storage_validates_uploaded_object_metadata():
     assert error.value.status == 400
 
 
+def test_proof_storage_issues_presigned_put_for_s3_compatible_endpoint(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "snupel-uploads")
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://account.r2.cloudflarestorage.com")
+    monkeypatch.delenv("S3_REGION", raising=False)
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+
+    upload = ProofStorage().upload(1, 2, "image/png", 42)
+
+    assert upload["method"] == "PUT"
+    assert upload["fields"] == {}
+    assert upload["headers"] == {"Content-Type": "image/png"}
+    assert upload["object_key"].startswith("proofs/1/2/")
+    assert upload["upload_url"].startswith(
+        "https://account.r2.cloudflarestorage.com/snupel-uploads/proofs/1/2/"
+    )
+    assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in upload["upload_url"]
+    assert "%2Fauto%2Fs3%2F" in upload["upload_url"]
+    assert "X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost" in upload["upload_url"]
+    assert "x-amz-checksum" not in upload["upload_url"].lower()
+    assert ProofStorage().profile_upload(7, "image/png", 42)["object_key"].startswith("profiles/7/")
+    for size in (None, 0, MAX_UPLOAD_BYTES + 1):
+        with pytest.raises(ApiError, match="Image size") as error:
+            ProofStorage().upload(1, 2, "image/png", size)
+        assert error.value.status == 400
+    with pytest.raises(ApiError) as error:
+        ProofStorage().upload(1, 2, "image/gif")
+    assert error.value.status == 400
+
+
+def test_proof_storage_preserves_form_policy_for_aws(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "snupel-uploads")
+    monkeypatch.delenv("S3_ENDPOINT_URL", raising=False)
+    monkeypatch.setenv("S3_REGION", "ap-northeast-2")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+    upload = ProofStorage().upload(1, 2, "image/png")
+    assert upload["fields"]["Content-Type"] == "image/png"
+    assert upload["fields"]["key"] == upload["object_key"]
+    assert upload["fields"]["policy"]
+
+
 def test_approving_submission_creates_collected_stamp():
     class Session:
         def __init__(self):
