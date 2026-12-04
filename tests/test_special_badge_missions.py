@@ -30,7 +30,9 @@ def test_migration_preserves_stamps_is_idempotent_and_refuses_shared_stamps(monk
     assert {(m["title"], m["source"], m["externalId"]) for m in module.MISSIONS} == set(SPECIAL_BADGE_MISSIONS)
     with sa.create_engine("sqlite://").begin() as connection:
         for sql in [
-            "CREATE TABLE activities (id INTEGER PRIMARY KEY, source TEXT, external_id TEXT, is_active INTEGER, representative_image_url TEXT)",
+            "CREATE TABLE activities (id INTEGER PRIMARY KEY, source TEXT, external_id TEXT, "
+            "is_active INTEGER, representative_image_url TEXT, category TEXT, region TEXT, "
+            "sigun TEXT, place_name TEXT)",
             "CREATE TABLE stamp_catalog (id INTEGER PRIMARY KEY, region_ko TEXT, sport_en TEXT)",
             "CREATE TABLE stamps (id INTEGER PRIMARY KEY, stamp_catalog_id INTEGER, activity_id INTEGER, description TEXT, image_url TEXT, updated_at TEXT)",
             "CREATE TABLE courses (id INTEGER PRIMARY KEY, category TEXT, sport_name TEXT, recommended_companion TEXT, representative_image_url TEXT, estimated_duration_minutes INTEGER, theme TEXT, title TEXT, description TEXT, participation_period TEXT, proof_instructions TEXT, photo_prompt TEXT, reward_description TEXT, steps TEXT, is_published INTEGER, created_at TEXT, updated_at TEXT)",
@@ -39,7 +41,10 @@ def test_migration_preserves_stamps_is_idempotent_and_refuses_shared_stamps(monk
             connection.execute(sa.text(sql))
         for number, item in enumerate(module.MISSIONS, 1):
             params = item | {"id": number}
-            connection.execute(sa.text("INSERT INTO activities VALUES (:id,:source,:externalId,1,'api.jpg')"), params)
+            connection.execute(sa.text(
+                "INSERT INTO activities (id, source, external_id, is_active, representative_image_url) "
+                "VALUES (:id, :source, :externalId, 1, 'api.jpg')"
+            ), params)
             connection.execute(sa.text("INSERT INTO stamp_catalog VALUES (:id,:region,:sport)"), params)
             connection.execute(sa.text("INSERT INTO stamps VALUES (:id,:id,999,'old','catalog.svg',NULL)"), params)
         monkeypatch.setattr(module.op, "get_bind", lambda: connection)

@@ -1324,6 +1324,8 @@ def test_proof_storage_validates_uploaded_object_metadata():
             return self.metadata
 
     storage = object.__new__(ProofStorage)
+    storage.signed = None
+    storage.local = None
     storage.bucket = "proofs"
     storage.client = Client()
     storage.validate("proofs/1/2/x.jpg")
@@ -1342,6 +1344,58 @@ def test_proof_storage_validates_uploaded_object_metadata():
     with pytest.raises(ApiError) as error:
         storage.validate("proofs/1/2/missing.jpg")
     assert error.value.status == 400
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "region", "expected_region"),
+    [
+        ("https://account.r2.cloudflarestorage.com", None, "auto"),
+        ("https://namespace.compat.objectstorage.ap-tokyo-1.oci.customer-oci.com", "ap-tokyo-1", "ap-tokyo-1"),
+    ],
+)
+def test_proof_storage_issues_presigned_put_for_s3_compatible_endpoint(
+    monkeypatch, endpoint, region, expected_region
+):
+    monkeypatch.setenv("S3_BUCKET", "snupel-uploads")
+    monkeypatch.setenv("S3_ENDPOINT_URL", endpoint)
+    if region:
+        monkeypatch.setenv("S3_REGION", region)
+    else:
+        monkeypatch.delenv("S3_REGION", raising=False)
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+
+    upload = ProofStorage().upload(1, 2, "image/png", 42)
+
+    assert upload["method"] == "PUT"
+    assert upload["fields"] == {}
+    assert upload["headers"] == {"Content-Type": "image/png"}
+    assert upload["object_key"].startswith("proofs/1/2/")
+    assert upload["upload_url"].startswith(f"{endpoint}/snupel-uploads/proofs/1/2/")
+    assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in upload["upload_url"]
+    assert f"%2F{expected_region}%2Fs3%2F" in upload["upload_url"]
+    assert "X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost" in upload["upload_url"]
+    assert "x-amz-checksum" not in upload["upload_url"].lower()
+    assert ProofStorage().profile_upload(7, "image/png", 42)["object_key"].startswith("profiles/7/")
+    for size in (None, 0, MAX_UPLOAD_BYTES + 1):
+        with pytest.raises(ApiError, match="Image size") as error:
+            ProofStorage().upload(1, 2, "image/png", size)
+        assert error.value.status == 400
+    with pytest.raises(ApiError) as error:
+        ProofStorage().upload(1, 2, "image/gif")
+    assert error.value.status == 400
+
+
+def test_proof_storage_preserves_form_policy_for_aws(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "snupel-uploads")
+    monkeypatch.delenv("S3_ENDPOINT_URL", raising=False)
+    monkeypatch.setenv("S3_REGION", "ap-northeast-2")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+    upload = ProofStorage().upload(1, 2, "image/png")
+    assert upload["fields"]["Content-Type"] == "image/png"
+    assert upload["fields"]["key"] == upload["object_key"]
+    assert upload["fields"]["policy"]
 
 
 def test_approving_submission_creates_collected_stamp():

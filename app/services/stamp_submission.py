@@ -38,7 +38,7 @@ class StampSubmissionService:
     async def upload_url(self, body, user: LoginUser):
         passport_id = await self._passport_id(body.passport_id, user.id)
         await self._target(passport_id, body.stamp_id, user.id)
-        return self.storage.upload(passport_id, body.stamp_id, body.content_type)
+        return self.storage.upload(passport_id, body.stamp_id, body.content_type, body.content_length)
 
     async def create(self, body, user: LoginUser):
         passport_id = await self._passport_id(body.passport_id, user.id)

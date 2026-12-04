@@ -123,7 +123,7 @@ async def profile_photo_upload_url(
     actor: LoginUser = Depends(require_authenticated_user),
     service: AuthService = Depends(get_auth_service),
 ):
-    return await service.profile_upload(actor, body.content_type)
+    return await service.profile_upload(actor, body.content_type, body.content_length)
 
 
 @router.post("/account-reminder", response_model=MessageResponse)

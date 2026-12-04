@@ -3,6 +3,8 @@ import json
 import sqlalchemy as sa
 from alembic import op
 
+from scripts.seed_photo_mission_target import photo_mission_target
+
 revision = "0044_badge_photo_missions"
 down_revision = "0043_submission_photos"
 branch_labels = None
@@ -34,14 +36,7 @@ def upgrade():
     connection = op.get_bind()
     targets = []
     for mission in MISSIONS:
-        activity = connection.execute(sa.text(
-            "SELECT id, representative_image_url FROM activities WHERE source=:source "
-            "AND external_id=:externalId AND is_active=1"
-        ), mission).mappings().one()
-        stamp = connection.execute(sa.text(
-            "SELECT s.id FROM stamps s JOIN stamp_catalog sc ON sc.id=s.stamp_catalog_id "
-            "WHERE sc.region_ko=:region AND sc.sport_en=:sport"
-        ), mission).scalar_one()
+        activity, stamp = photo_mission_target(connection, mission)
         conflict = connection.execute(sa.text(
             "SELECT c.id FROM course_stamps cs JOIN courses c ON c.id=cs.course_id "
             "WHERE cs.stamp_id=:stamp AND c.title<>:title LIMIT 1"

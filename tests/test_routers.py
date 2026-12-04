@@ -403,8 +403,10 @@ def test_stamp_submission_routes_are_private_and_admin_review_has_activity():
         async def upload_url(self, _body, actor):
             assert actor.id == 7
             return {
-                "upload_url": "https://upload.example.com",
-                "fields": {"key": "proofs/4/2/x.jpg"},
+                "upload_url": "https://upload.example.com/proofs/4/2/x.jpg?X-Amz-Signature=x",
+                "method": "PUT",
+                "fields": {},
+                "headers": {"Content-Type": "image/jpeg"},
                 "object_key": "proofs/4/2/x.jpg",
                 "expires_in": 600,
             }
@@ -507,6 +509,14 @@ def test_stamp_submission_routes_are_private_and_admin_review_has_activity():
         "endsAt": NOW,
     }
     assert upload.status_code == 200
+    assert upload.json() == {
+        "uploadUrl": "https://upload.example.com/proofs/4/2/x.jpg?X-Amz-Signature=x",
+        "method": "PUT",
+        "fields": {},
+        "headers": {"Content-Type": "image/jpeg"},
+        "objectKey": "proofs/4/2/x.jpg",
+        "expiresIn": 600,
+    }
     assert created.status_code == 201
     assert public_feed.status_code == 200
     assert public_feed.json()[0]["authorName"] == "강원 스포츠 탐험가"

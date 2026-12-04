@@ -1,9 +1,5 @@
 # Snupel FastAPI
 
-## 서비스 종료 안내
-
-강원 스포츠 패스포트(Snupel) 서비스는 종료되었습니다.
-
 강원도 스포츠 관광 패스포트 **Snupel**의 FastAPI 백엔드입니다. 회원 인증, 스포츠·관광 콘텐츠 탐색, 코스 추천, 패스포트·스탬프 수집, 인증 사진 제출, 커뮤니티 피드, 관리자 검수 기능을 제공합니다.
 
 서버 API와 DB는 이 저장소에서 관리합니다. MySQL 테이블 정의는 `app/models/`, 스키마 변경 이력은 `alembic/versions/`, DB 연결 설정은 `app/config/`에 있습니다. 화면과 정적 사이트 배포는 별도 [`snupel` 프론트엔드 저장소](https://github.com/snupels/snupel)가 담당합니다.
@@ -60,8 +56,10 @@ uv run --env-file .env uvicorn app.main:app --reload --port 8000
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | 관리자 로그인 OTP, 계정 찾기, 비밀번호 재설정 메일 발송 설정. |
 | `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 관광·날씨 API 인증키. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODEL` | AI 코스 추천에 사용할 OpenRouter 설정. 키가 없으면 서비스의 fallback 추천 로직을 사용합니다. |
-| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 인증 사진과 프로필 이미지 업로드 URL 발급에 사용할 S3 호환 스토리지 설정. AWS에서 인스턴스 역할을 사용할 때는 액세스 키 두 값을 비워 둡니다. |
-| `STAMP_IMAGE_BASE_URL` | 스탬프 이미지가 CloudFront 같은 별도 도메인으로 제공될 때 쓰는 공개 base URL. |
+| `OCI_OBJECT_STORAGE_CONFIG`, `OCI_OBJECT_STORAGE_NAMESPACE`, `OCI_OBJECT_STORAGE_BUCKET` | OCI API 서명 키 설정 파일의 경로, Object Storage 네임스페이스, 비공개 업로드 버킷입니다. 설정 파일은 전용 IAM 사용자의 `DEFAULT` 프로필을 사용합니다. |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 기존 S3 호환 저장소를 사용하는 배포에서 설정합니다. |
+| `LOCAL_STORAGE_DIR`, `LOCAL_STORAGE_BASE_URL` | 서버에 직접 저장하는 배포에서는 비공개 디렉터리를 지정합니다. 서명 URL에 사용하는 API 주소는 두 저장 방식에서 공통으로 적용됩니다. |
+| `STAMP_IMAGE_BUCKET`, `STAMP_IMAGE_BASE_URL` | 공개 스탬프 SVG는 API에서 제공하므로 `STAMP_IMAGE_BASE_URL=https://api.sportspassport.kr`만 설정하면 됩니다. 별도 공개 버킷을 운영할 때만 `STAMP_IMAGE_BUCKET`을 함께 설정합니다. |
 
 `MAIL_HOST`와 `MAIL_PORT`의 기본값은 각각 `smtp.daum.net`, `465`입니다.
 
@@ -128,13 +126,26 @@ uv run --env-file .env python -m app.jobs.sync_tourism
 
 장소 데이터의 원문 주소는 DB에 보존합니다. 응답 주소와 주소 검색에서는 확인된 행정구역 오기 `강월특별자치도`를 `강원특별자치도`로 표시합니다. 탐색·상세·지도·추천 조회는 주소 또는 시군이 명시적으로 강원도 밖인 항목을 페이지네이션 전에 제외합니다. 두루누비 수집도 설명문에 포함된 ‘강원’보다 실제 행정구역 주소를 우선합니다. 리틀코브·모쿠서프·포이푸·이스트사이드·포인트브레이크·서프스타의 확인된 이름 변형은 상세주소(층 포함)가 일치할 때만 하나로 표시하며, 스탬프 연결 항목을 우선합니다. 이 조회 규칙은 원문 행·스탬프·인증 기록을 삭제하거나 재배정하지 않습니다.
 
-운영 서버 예시는 `deploy/`에 있습니다.
+## 운영 배포
 
-- `deploy/snupel-fastapi.service`: API 서버 systemd 서비스
-- `deploy/snupel-tourism-sync.service`: 관광 데이터 동기화 1회 실행 서비스
-- `deploy/snupel-tourism-sync.timer`: 매일 한국 시간 08:30 동기화 타이머
+기존 OCI Ubuntu 서버에서 API는 전용 `snupel` 사용자로 실행됩니다. `api.sportspassport.kr`은 Cloudflare 프록시와 nginx를 거쳐 `127.0.0.1:8001`의 uvicorn으로 연결됩니다. nginx에는 Cloudflare Origin CA 인증서를 두고 SSL 모드는 Full (strict)로 설정합니다.
 
-`main`에 반영하거나 수동 실행하면 `.github/workflows/deploy.yml`이 `ruff`·`pytest`를 통과한 코드를 서버에 배포하고, 의존성 동기화·Alembic 적용 후 API 서비스와 관광 데이터 타이머를 재시작합니다. 운영 DB는 RDS에 있으며 스키마 변경은 이 저장소의 Alembic으로 적용합니다. 서버의 `.env`는 배포 파일 동기화 대상에서 제외되고, DB 백업은 RDS에서 관리합니다. 정적 프론트엔드 배포는 이 워크플로에 포함되지 않습니다.
+사진은 OCI Object Storage의 비공개 Standard 버킷 `snupel-uploads`에 저장합니다. `OCI_OBJECT_STORAGE_CONFIG=/home/snupel/.oci/snupel-config`와 네임스페이스, 버킷 이름을 지정하고, 설정 파일의 `DEFAULT` 프로필에 Tokyo 리전(`ap-tokyo-1`)과 해당 버킷 전용 API 서명 키를 등록합니다. 설정과 키 파일은 배포 경로 밖에 두고 `snupel` 사용자만 읽을 수 있게 합니다. IAM 사용자는 이 버킷의 객체 생성 및 읽기 권한을 사용합니다.
+
+브라우저는 기존 서명 PUT 방식으로 API에 사진을 올립니다. API는 파일 형식과 크기(최대 10 MiB)를 검증한 뒤 파일을 OCI로 전송합니다. 읽기·쓰기 URL은 10분 뒤 만료됩니다. OCI 버킷은 비공개로 유지합니다.
+
+- `deploy/oci/bootstrap.sh`는 새 전용 인스턴스의 초기 설정에만 사용합니다. 기존 공유 서버의 패키지, 방화벽, nginx 구성은 관리자가 확인합니다.
+- 관리자가 최초 1회 nginx 사이트와 systemd 서비스를 설치합니다. Origin CA 인증서와 키 경로는 `/etc/ssl/cloudflare/api.sportspassport.kr.pem`과 `.key`입니다.
+- `deploy/snupel-tourism-sync.timer`는 매일 한국 시간 08:30에 관광 데이터를 동기화합니다. 관리자가 타이머를 활성화합니다.
+- `main`에 반영하거나 수동으로 실행하면 GitHub Actions가 테스트 후 `/home/snupel/snupel-fastapi`에 배포합니다. 서버의 `.env`와 가상 환경은 파일 동기화 대상에서 제외합니다. 배포 과정에서는 의존성을 설치하고 마이그레이션을 적용한 뒤 API 서비스만 재시작합니다.
+- GitHub에는 `SSH_HOST`, `SSH_USER=snupel`, 전용 `SSH_PRIVATE_KEY`, 서버 주소와 일치하는 `SSH_KNOWN_HOSTS`, `DEPLOY_PATH=/home/snupel/snupel-fastapi`를 등록합니다. 기존 OAuth 시크릿은 배포 중 SSH로 서버의 `.env`에 전달합니다. 배포 사용자는 `sudo -n /usr/bin/systemctl restart snupel-fastapi.service`만 허용받으면 됩니다. DB CA 파일은 배포 경로 밖에 둡니다.
+
+### 빈 DB에서 시작하기
+
+1. `.env`의 `DATABASE_URL`에는 DB 인증서에 등록된 호스트 이름을, `DATABASE_SSL_CA`에는 해당 인증서의 CA 파일을 지정합니다.
+2. Deploy 워크플로를 실행하면 `alembic upgrade head`가 스키마와 기본 데이터(스탬프 카탈로그·미션 등)를 만듭니다.
+3. 공개 스탬프 90개는 API의 `/stamps/`에서 제공합니다.
+4. 관광 데이터 첫 동기화를 실행합니다: `uv run --env-file .env python -m app.jobs.sync_tourism`
 
 ## 관리자 화면
 
@@ -185,7 +196,7 @@ app/
 └── main.py        # FastAPI 앱 생성과 라우터 등록
 
 alembic/           # DB 마이그레이션
-deploy/            # systemd 배포 예시
+deploy/            # OCI 인스턴스 설정, nginx, systemd 배포 파일
 tests/             # pytest 테스트
 ```
 
