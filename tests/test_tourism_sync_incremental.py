@@ -81,6 +81,37 @@ def test_changed_list_updates_visible_rows_and_hides_showflag_zero(monkeypatch):
     assert captured["hidden"] == ("tourapi", {"hidden"})
 
 
+def test_full_tourapi_sync_fetches_festivals_before_optional_details(monkeypatch):
+    monkeypatch.delenv("KAKAO_CLIENT_ID", raising=False)
+    calls = []
+
+    class Sync(TourismSync):
+        async def _pages(self, url, _params):
+            operation = url.rsplit("/", 1)[-1]
+            calls.append(operation)
+            return {
+                "areaCode2": [{"code": "32", "name": "강원"}],
+                "areaBasedSyncList2": [{"contentid": "place", "areacode": "32", "title": "장소"}],
+                "searchFestival2": [{"contentid": "festival", "title": "축제"}],
+            }[operation]
+
+        async def _fill_hiking_routes(self, _places, _common):
+            calls.append("hiking")
+
+        async def _fill_homepages(self, _places, _common):
+            calls.append("homepages")
+
+    repository = SimpleNamespace(
+        sync_source=AsyncMock(return_value=2), hide_upstream_ids=AsyncMock(),
+    )
+    day = datetime.now(SEOUL).date() - timedelta(days=1)
+    result = asyncio.run(Sync(None, repository, "key")._tourapi_day(day, full=True))
+
+    assert calls == ["areaCode2", "areaBasedSyncList2", "searchFestival2", "hiking", "homepages"]
+    assert result == 2
+    assert [row["external_id"] for row in repository.sync_source.await_args.args[1]] == ["place", "festival"]
+
+
 def test_missed_dates_resume_after_failure(monkeypatch):
     monkeypatch.delenv("KAKAO_CLIENT_ID", raising=False)
     target = datetime.now(SEOUL).date() - timedelta(days=1)

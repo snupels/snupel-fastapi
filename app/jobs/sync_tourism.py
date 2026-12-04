@@ -831,11 +831,12 @@ class TourismSync:
             hidden |= {str(row["contentid"]) for row in changed
                        if row.get("contentid") and str(row.get("areacode")) != area_code
                        and not str(row.get("addr1") or "").startswith("강원")}
+        festivals = []
+        if full or day == datetime.now(SEOUL).date() - timedelta(days=1):
+            festivals = await self._festival_rows(common, area_code, flags)
         await self._fill_hiking_routes(places, common)
         await self._fill_homepages(places, common)
-        rows = [tourism_item(row) for row in places]
-        if full or day == datetime.now(SEOUL).date() - timedelta(days=1):
-            rows += await self._festival_rows(common, area_code, flags)
+        rows = [tourism_item(row) for row in places] + festivals
         await self._fill_locations(rows)
         if full:
             count = await self.repository.sync_source(
