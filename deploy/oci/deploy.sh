@@ -12,4 +12,4 @@ python3 scripts/update_oauth_env.py
 "$uv" run --no-sync --env-file .env alembic upgrade head
 
 sudo -n /usr/bin/systemctl restart snupel-fastapi.service
-curl -fsS --retry 4 --retry-connrefused --max-time 5 http://127.0.0.1:8001/api/health
+curl -fsS --retry 12 --retry-connrefused --retry-delay 2 --max-time 5 http://127.0.0.1:8001/api/health
