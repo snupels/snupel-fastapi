@@ -1,16 +1,20 @@
 import os
 import re
 from collections.abc import AsyncIterable
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
+from typing import BinaryIO
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
 import boto3
+import oci
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from itsdangerous import BadData, URLSafeTimedSerializer
+from starlette.concurrency import run_in_threadpool
 
 from app.config import production_secret
 from app.exceptions import ApiError
@@ -22,9 +26,8 @@ MEDIA_TYPES = {extension: content_type for content_type, extension in CONTENT_TY
 OBJECT_KEY = re.compile(r"(?:profiles/[0-9]+|proofs/[0-9]+/[0-9]+)/[a-f0-9]{32}\.(jpg|png|webp)")
 
 
-class LocalProofStorage:
-    def __init__(self, directory: str) -> None:
-        self.directory = Path(directory).resolve()
+class SignedProofStorage:
+    def __init__(self, signing_salt: str) -> None:
         self.base_url = os.getenv("LOCAL_STORAGE_BASE_URL", "https://api.sportspassport.kr").rstrip("/")
         url = urlsplit(self.base_url)
         allowed_schemes = ("https",) if os.getenv("ENVIRONMENT") == "production" else ("http", "https")
@@ -35,10 +38,53 @@ class LocalProofStorage:
             raise RuntimeError("LOCAL_STORAGE_BASE_URL must be an HTTP(S) origin, using HTTPS in production.")
         secret = production_secret("JWT_SECRET", os.getenv("JWT_SECRET"))
         if not secret:
-            raise RuntimeError("JWT_SECRET is required for local storage.")
+            raise RuntimeError("JWT_SECRET is required for signed image storage.")
         self.signer = URLSafeTimedSerializer(
-            secret, salt="snupel-local-storage-v1", signer_kwargs={"digest_method": sha256}
+            secret, salt=signing_salt, signer_kwargs={"digest_method": sha256}
         )
+
+    def url(self, method: str, key: str, content_type: str | None = None, size: int | None = None) -> str:
+        token = self.signer.dumps([method, key, content_type, size])
+        path = "upload" if method == "PUT" else "image"
+        return f"{self.base_url}/api/storage/{path}?{urlencode({'token': token})}"
+
+    def authorize(self, token: str, method: str) -> tuple[str, str | None, int | None]:
+        try:
+            signed_method, key, content_type, size = self.signer.loads(
+                token, max_age=UPLOAD_EXPIRES_IN
+            )
+        except BadData:
+            raise ApiError(403, "forbidden", "Invalid or expired image URL.") from None
+        if signed_method != method or not isinstance(key, str) or not OBJECT_KEY.fullmatch(key):
+            raise ApiError(403, "forbidden", "Invalid or expired image URL.")
+        return key, content_type, size
+
+
+async def stage_image(file: BinaryIO, stream: AsyncIterable[bytes], content_type: str, size: int) -> None:
+    count = 0
+    async for chunk in stream:
+        count += len(chunk)
+        if count > size:
+            raise ApiError(400, "bad_request", "Image size does not match the upload URL.")
+        file.write(chunk)
+    if count != size:
+        raise ApiError(400, "bad_request", "Image size does not match the upload URL.")
+    file.seek(0)
+    prefix = file.read(12)
+    valid_type = {
+        "image/jpeg": prefix.startswith(b"\xff\xd8\xff"),
+        "image/png": prefix.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/webp": prefix.startswith(b"RIFF") and prefix[8:12] == b"WEBP",
+    }[content_type]
+    if not valid_type:
+        raise ApiError(400, "bad_request", "Image contents do not match its type.")
+    file.seek(0)
+
+
+class LocalProofStorage(SignedProofStorage):
+    def __init__(self, directory: str) -> None:
+        super().__init__("snupel-local-storage-v1")
+        self.directory = Path(directory).resolve()
 
     def path(self, key: str) -> Path:
         if not OBJECT_KEY.fullmatch(key):
@@ -48,46 +94,14 @@ class LocalProofStorage:
             raise ApiError(400, "bad_request", "Invalid image object key.")
         return path
 
-    def url(self, method: str, key: str, content_type: str | None = None, size: int | None = None) -> str:
-        token = self.signer.dumps([method, key, content_type, size])
-        path = "upload" if method == "PUT" else "image"
-        return f"{self.base_url}/api/storage/{path}?{urlencode({'token': token})}"
-
-    def authorize(self, token: str, method: str) -> tuple[Path, str | None, int | None]:
-        try:
-            signed_method, key, content_type, size = self.signer.loads(
-                token, max_age=UPLOAD_EXPIRES_IN
-            )
-        except BadData:
-            raise ApiError(403, "forbidden", "Invalid or expired image URL.") from None
-        if signed_method != method:
-            raise ApiError(403, "forbidden", "Invalid or expired image URL.")
-        return self.path(key), content_type, size
-
-    @staticmethod
-    async def store(path: Path, stream: AsyncIterable[bytes], content_type: str, size: int) -> None:
+    async def store(self, key: str, stream: AsyncIterable[bytes], content_type: str, size: int) -> None:
+        path = self.path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        count = 0
         temporary = None
         try:
             with NamedTemporaryFile("w+b", dir=path.parent, delete=False) as file:
                 temporary = Path(file.name)
-                async for chunk in stream:
-                    count += len(chunk)
-                    if count > size:
-                        raise ApiError(400, "bad_request", "Image size does not match the upload URL.")
-                    file.write(chunk)
-                if count != size:
-                    raise ApiError(400, "bad_request", "Image size does not match the upload URL.")
-                file.seek(0)
-                prefix = file.read(12)
-                valid_type = {
-                    "image/jpeg": prefix.startswith(b"\xff\xd8\xff"),
-                    "image/png": prefix.startswith(b"\x89PNG\r\n\x1a\n"),
-                    "image/webp": prefix.startswith(b"RIFF") and prefix[8:12] == b"WEBP",
-                }[content_type]
-                if not valid_type:
-                    raise ApiError(400, "bad_request", "Image contents do not match its type.")
+                await stage_image(file, stream, content_type, size)
             # A hard link publishes the complete file atomically and refuses replacements.
             os.link(temporary, path)
         except FileExistsError:
@@ -97,8 +111,68 @@ class LocalProofStorage:
                 temporary.unlink(missing_ok=True)
 
 
-def get_local_storage() -> LocalProofStorage | None:
+class OCIProofStorage(SignedProofStorage):
+    def __init__(self, config_file: str, namespace: str, bucket: str) -> None:
+        super().__init__("snupel-oci-storage-v1")
+        self.config_file = config_file
+        self.namespace = namespace
+        self.bucket = bucket
+
+    @cached_property
+    def client(self) -> oci.object_storage.ObjectStorageClient:
+        config = oci.config.from_file(file_location=self.config_file)
+        return oci.object_storage.ObjectStorageClient(config, timeout=(5, 30))
+
+    async def store(self, key: str, stream: AsyncIterable[bytes], content_type: str, size: int) -> None:
+        with TemporaryFile("w+b") as file:
+            await stage_image(file, stream, content_type, size)
+            try:
+                await run_in_threadpool(
+                    self.client.put_object, self.namespace, self.bucket, key, file,
+                    content_type=content_type, content_length=size, if_none_match="*",
+                )
+            except oci.exceptions.ServiceError as error:
+                if error.status == 412:
+                    raise ApiError(409, "conflict", "Image has already been uploaded.") from None
+                raise ApiError(503, "storage_unavailable", "Proof storage is unavailable.") from None
+            except oci.exceptions.BaseRequestException:
+                raise ApiError(503, "storage_unavailable", "Proof storage is unavailable.") from None
+
+    def read(self, key: str):
+        return self._read_object(self.client.get_object, key, 404, "not_found", "Image not found.").data
+
+    def validate(self, key: str) -> None:
+        if not OBJECT_KEY.fullmatch(key):
+            raise ApiError(400, "bad_request", "Invalid image object key.")
+        metadata = self._read_object(
+            self.client.head_object, key, 400, "bad_request", "Proof image was not uploaded."
+        ).headers
+        if (
+            metadata.get("content-type") not in CONTENT_TYPES
+            or not 1 <= int(metadata.get("content-length") or "0") <= MAX_UPLOAD_BYTES
+        ):
+            raise ApiError(400, "bad_request", "Invalid proof image.")
+
+    def _read_object(self, operation, key: str, status: int, code: str, message: str):
+        try:
+            return operation(self.namespace, self.bucket, key)
+        except oci.exceptions.ServiceError as error:
+            if error.status == 404:
+                raise ApiError(status, code, message) from None
+            raise ApiError(503, "storage_unavailable", "Proof storage is unavailable.") from None
+        except oci.exceptions.BaseRequestException:
+            raise ApiError(503, "storage_unavailable", "Proof storage is unavailable.") from None
+
+
+def get_signed_storage() -> LocalProofStorage | OCIProofStorage | None:
+    config_file = os.getenv("OCI_OBJECT_STORAGE_CONFIG")
+    namespace = os.getenv("OCI_OBJECT_STORAGE_NAMESPACE")
+    bucket = os.getenv("OCI_OBJECT_STORAGE_BUCKET")
     directory = os.getenv("LOCAL_STORAGE_DIR")
+    if config_file or namespace or bucket:
+        if not (config_file and namespace and bucket):
+            raise RuntimeError("OCI Object Storage config, namespace, and bucket are required together.")
+        return OCIProofStorage(config_file, namespace, bucket)
     return LocalProofStorage(directory) if directory else None
 
 
@@ -124,9 +198,10 @@ def s3_client():
 class ProofStorage:
     def __init__(self) -> None:
         self.bucket = os.getenv("S3_BUCKET", "")
-        self.local = get_local_storage()
-        self.use_put = bool(self.local or os.getenv("S3_ENDPOINT_URL"))
-        self.client = s3_client() if self.bucket and not self.local else None
+        self.signed = get_signed_storage()
+        self.local = self.signed if isinstance(self.signed, LocalProofStorage) else None
+        self.use_put = bool(self.signed or os.getenv("S3_ENDPOINT_URL"))
+        self.client = s3_client() if self.bucket and not self.signed else None
 
     def _upload_url(self, key: str, content_type: str, content_length: int | None) -> dict:
         if not self.use_put:
@@ -147,8 +222,8 @@ class ProofStorage:
         if content_length is None or not 1 <= content_length <= MAX_UPLOAD_BYTES:
             raise ApiError(400, "bad_request", "Image size must be between 1 byte and 10 MiB.")
 
-        if self.local:
-            url = self.local.url("PUT", key, content_type, content_length)
+        if self.signed:
+            url = self.signed.url("PUT", key, content_type, content_length)
         else:
             # The browser supplies Content-Length automatically when it sends a File.
             url = self.client.generate_presigned_url(
@@ -174,7 +249,7 @@ class ProofStorage:
         extension = CONTENT_TYPES.get(content_type)
         if not extension:
             raise ApiError(400, "bad_request", "Only JPEG, PNG, and WebP images are allowed.")
-        if not self.bucket and not self.local:
+        if not self.bucket and not self.signed:
             raise ApiError(503, "storage_unavailable", "Proof storage is not configured.")
         key = f"proofs/{passport_id}/{stamp_id}/{uuid4().hex}.{extension}"
         return self._upload_url(key, content_type, content_length)
@@ -183,14 +258,14 @@ class ProofStorage:
         extension = CONTENT_TYPES.get(content_type)
         if not extension:
             raise ApiError(400, "bad_request", "Only JPEG, PNG, and WebP images are allowed.")
-        if not self.bucket and not self.local:
+        if not self.bucket and not self.signed:
             raise ApiError(503, "storage_unavailable", "Profile image storage is not configured.")
         key = f"profiles/{user_id}/{uuid4().hex}.{extension}"
         return self._upload_url(key, content_type, content_length)
 
     def proof_url(self, object_key: str) -> str | None:
-        if self.local:
-            return self.local.url("GET", object_key) if object_key and OBJECT_KEY.fullmatch(object_key) else None
+        if self.signed:
+            return self.signed.url("GET", object_key) if object_key and OBJECT_KEY.fullmatch(object_key) else None
         if not self.client:
             return None
         return self.client.generate_presigned_url(
@@ -200,6 +275,9 @@ class ProofStorage:
         )
 
     def validate(self, object_key: str) -> None:
+        if isinstance(self.signed, OCIProofStorage):
+            self.signed.validate(object_key)
+            return
         if self.local:
             path = self.local.path(object_key)
             if not path.is_file():

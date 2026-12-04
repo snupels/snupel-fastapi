@@ -1,9 +1,5 @@
 # Snupel FastAPI
 
-## 서비스 종료 안내
-
-강원 스포츠 패스포트(Snupel) 서비스는 종료되었습니다.
-
 강원도 스포츠 관광 패스포트 **Snupel**의 FastAPI 백엔드입니다. 회원 인증, 스포츠·관광 콘텐츠 탐색, 코스 추천, 패스포트·스탬프 수집, 인증 사진 제출, 커뮤니티 피드, 관리자 검수 기능을 제공합니다.
 
 서버 API와 DB는 이 저장소에서 관리합니다. MySQL 테이블 정의는 `app/models/`, 스키마 변경 이력은 `alembic/versions/`, DB 연결 설정은 `app/config/`에 있습니다. 화면과 정적 사이트 배포는 별도 [`snupel` 프론트엔드 저장소](https://github.com/snupels/snupel)가 담당합니다.
@@ -60,8 +56,9 @@ uv run --env-file .env uvicorn app.main:app --reload --port 8000
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | 관리자 로그인 OTP, 계정 찾기, 비밀번호 재설정 메일 발송 설정. |
 | `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 관광·날씨 API 인증키. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODEL` | AI 코스 추천에 사용할 OpenRouter 설정. 키가 없으면 서비스의 fallback 추천 로직을 사용합니다. |
-| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 인증 사진과 프로필 이미지는 비공개 OCI Object Storage 버킷에 보관합니다. `S3_ENDPOINT_URL`은 `https://<namespace>.compat.objectstorage.<region>.oci.customer-oci.com`이며, `S3_REGION`은 버킷의 OCI 리전입니다. 키 두 개는 OCI IAM에서 발급한 Customer Secret Key의 Access Key와 Secret Key를 사용합니다. |
-| `LOCAL_STORAGE_DIR`, `LOCAL_STORAGE_BASE_URL` | 서버에서 인증 사진과 프로필 이미지를 보관할 때 씁니다. 쓰기 가능한 비공개 디렉터리(예: `/var/lib/snupel-fastapi`)와 API HTTPS 주소를 지정합니다. 로컬 저장소를 켜면 S3 설정은 사용하지 않습니다. |
+| `OCI_OBJECT_STORAGE_CONFIG`, `OCI_OBJECT_STORAGE_NAMESPACE`, `OCI_OBJECT_STORAGE_BUCKET` | OCI API 서명 키 설정 파일의 경로, Object Storage 네임스페이스, 비공개 업로드 버킷입니다. 설정 파일은 전용 IAM 사용자의 `DEFAULT` 프로필을 사용합니다. |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | 기존 S3 호환 저장소를 사용하는 배포에서 설정합니다. |
+| `LOCAL_STORAGE_DIR`, `LOCAL_STORAGE_BASE_URL` | 서버에 직접 저장하는 배포에서는 비공개 디렉터리를 지정합니다. 서명 URL에 사용하는 API 주소는 두 저장 방식에서 공통으로 적용됩니다. |
 | `STAMP_IMAGE_BUCKET`, `STAMP_IMAGE_BASE_URL` | 공개 스탬프 SVG는 API에서 제공하므로 `STAMP_IMAGE_BASE_URL=https://api.sportspassport.kr`만 설정하면 됩니다. 별도 공개 버킷을 운영할 때만 `STAMP_IMAGE_BUCKET`을 함께 설정합니다. |
 
 `MAIL_HOST`와 `MAIL_PORT`의 기본값은 각각 `smtp.daum.net`, `465`입니다.
@@ -133,7 +130,9 @@ uv run --env-file .env python -m app.jobs.sync_tourism
 
 기존 OCI Ubuntu 서버에서 API는 전용 `snupel` 사용자로 실행됩니다. `api.sportspassport.kr`은 Cloudflare 프록시와 nginx를 거쳐 `127.0.0.1:8001`의 uvicorn으로 연결됩니다. nginx에는 Cloudflare Origin CA 인증서를 두고 SSL 모드는 Full (strict)로 설정합니다.
 
-사진은 OCI Object Storage의 비공개 Standard 버킷 `snupel-uploads`에 저장합니다. `LOCAL_STORAGE_DIR`은 비워 두고, S3 호환 주소와 Tokyo 리전(`ap-tokyo-1`), 해당 버킷에 권한이 있는 IAM 키를 설정합니다. 브라우저는 파일 형식과 크기(최대 10 MiB)를 담은 서명 PUT URL로 직접 업로드합니다. OCI Object Storage의 CORS 응답은 서비스에서 정하므로 버킷 CORS 정책을 따로 작성할 필요가 없습니다. 읽기 URL도 10분 뒤 만료됩니다.
+사진은 OCI Object Storage의 비공개 Standard 버킷 `snupel-uploads`에 저장합니다. `OCI_OBJECT_STORAGE_CONFIG=/home/snupel/.oci/snupel-config`와 네임스페이스, 버킷 이름을 지정하고, 설정 파일의 `DEFAULT` 프로필에 Tokyo 리전(`ap-tokyo-1`)과 해당 버킷 전용 API 서명 키를 등록합니다. 설정과 키 파일은 배포 경로 밖에 두고 `snupel` 사용자만 읽을 수 있게 합니다. IAM 사용자는 이 버킷의 객체 생성 및 읽기 권한을 사용합니다.
+
+브라우저는 기존 서명 PUT 방식으로 API에 사진을 올립니다. API는 파일 형식과 크기(최대 10 MiB)를 검증한 뒤 파일을 OCI로 전송합니다. 읽기·쓰기 URL은 10분 뒤 만료됩니다. OCI 버킷은 비공개로 유지합니다.
 
 - `deploy/oci/bootstrap.sh`는 새 전용 인스턴스의 초기 설정에만 사용합니다. 기존 공유 서버의 패키지, 방화벽, nginx 구성은 관리자가 확인합니다.
 - 관리자가 최초 1회 nginx 사이트와 systemd 서비스를 설치합니다. Origin CA 인증서와 키 경로는 `/etc/ssl/cloudflare/api.sportspassport.kr.pem`과 `.key`입니다.
