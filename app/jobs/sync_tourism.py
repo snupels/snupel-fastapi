@@ -421,8 +421,20 @@ def tourism_item(row: dict, category: str = "tour") -> dict:
             ends_at = datetime.combine(end_day.date(), time(23, 59, 59))
         if not source_url and content_id.isascii() and content_id.isdigit():
             source_url = f"https://korean.visitkorea.or.kr/kfes/detail/fstvlDetail.do?cmsCntntsId={content_id}"
-        if image_url and row.get("cpyrhtDivCd") == "Type1":
-            source_metadata |= {"imageType": "photo", "imageCaption": "사진 출처: 한국관광공사 TourAPI"}
+        # Keep the publisher's original for photos that prohibit changes.
+        image_url = tourism_image({"firstimage": row.get("firstimage")})
+        license_type = {"Type1": 1, "Type3": 3}.get(row.get("cpyrhtDivCd"))
+        if license_type and image_url and image_url.startswith("https://tong.visitkorea.or.kr/cms/"):
+            source_metadata |= {
+                "imageType": "photo",
+                "imageAttribution": {
+                    "credit": "한국관광공사 TourAPI",
+                    "sourceUrl": image_url,
+                    "license": f"공공누리 제{license_type}유형",
+                    "licenseUrl": f"https://www.kogl.or.kr/info/licenseType{license_type}.do",
+                    "reference": True,
+                },
+            }
         else:
             image_url = None
     if sport_categories:
