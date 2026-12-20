@@ -120,6 +120,7 @@ class ActivityRepository(CrudRepository):
         theme: str | None,
         mission: bool | None,
         categories: tuple[str, ...] = ("sports",),
+        sports_events_only: bool = False,
         offset: int = 0,
         limit: int = 20,
         q: str | None = None,
@@ -128,6 +129,11 @@ class ActivityRepository(CrudRepository):
             select(Activity.id)
             .where(Activity.category.in_(categories), self._available())
         )
+        if sports_events_only:
+            activity_ids = activity_ids.where(or_(
+                func.trim(Activity.sport_name) != "",
+                Activity.source_metadata["eventType"].as_string() == "sports",
+            ))
         published_course = (
             select(CourseStamp.id)
             .select_from(Stamp)
