@@ -75,6 +75,7 @@ async def explore_events(
     region: str | None = Query(default=None, max_length=100),
     sigun: str | None = Query(default=None, max_length=100),
     mission: bool | None = None,
+    sports_only: Annotated[bool, Query(alias="sportsOnly")] = False,
     service=Depends(get_activity_service),
 ):
     return await service.explore(
@@ -84,6 +85,7 @@ async def explore_events(
         theme=None,
         mission=mission,
         categories=("event",),
+        sports_events_only=sports_only,
         q=q,
         offset=pagination.offset,
         limit=pagination.size,
