@@ -7,6 +7,7 @@ from sqlalchemy.dialects import mysql
 
 from app.deps.auth import LoginUser, sign_access_token
 from app.exceptions import ApiError
+from app.config.database import database_ready
 from app.main import app
 from app.repositories.activity import ActivityRepository
 from app.models import StampCatalog
@@ -128,8 +129,14 @@ def test_router_success_validation_auth_and_service_errors(path, dependency, adm
 
 
 def test_health_and_openapi():
+    app.dependency_overrides[database_ready] = lambda: True
     with TestClient(app) as client:
         assert client.get("/api/health").json() == {"status": "ok"}
+        app.dependency_overrides[database_ready] = lambda: False
+        unavailable = client.get("/api/health")
+        assert unavailable.status_code == 503
+        assert unavailable.json() == {"status": "unavailable", "database": "unavailable"}
+        app.dependency_overrides.pop(database_ready)
         assert client.get("/api/docs").status_code == 200
         activity_category = client.get("/api/docs").json()["components"]["schemas"][
             "ActivityCategory"

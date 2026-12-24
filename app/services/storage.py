@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import production_secret
 from app.exceptions import ApiError
+from app.services.image_metadata import strip_image_metadata
 
 CONTENT_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -60,7 +61,8 @@ class SignedProofStorage:
         return key, content_type, size
 
 
-async def stage_image(file: BinaryIO, stream: AsyncIterable[bytes], content_type: str, size: int) -> None:
+async def stage_image(file: BinaryIO, stream: AsyncIterable[bytes], content_type: str, size: int) -> int:
+    """Stage an upload with location and other metadata removed; return the stored size."""
     count = 0
     async for chunk in stream:
         count += len(chunk)
@@ -79,6 +81,13 @@ async def stage_image(file: BinaryIO, stream: AsyncIterable[bytes], content_type
     if not valid_type:
         raise ApiError(400, "bad_request", "Image contents do not match its type.")
     file.seek(0)
+    cleaned = await run_in_threadpool(strip_image_metadata, file.read(), content_type)
+    file.seek(0)
+    file.truncate()
+    file.write(cleaned)
+    file.flush()
+    file.seek(0)
+    return len(cleaned)
 
 
 class LocalProofStorage(SignedProofStorage):
@@ -125,11 +134,11 @@ class OCIProofStorage(SignedProofStorage):
 
     async def store(self, key: str, stream: AsyncIterable[bytes], content_type: str, size: int) -> None:
         with TemporaryFile("w+b") as file:
-            await stage_image(file, stream, content_type, size)
+            stored_size = await stage_image(file, stream, content_type, size)
             try:
                 await run_in_threadpool(
                     self.client.put_object, self.namespace, self.bucket, key, file,
-                    content_type=content_type, content_length=size, if_none_match="*",
+                    content_type=content_type, content_length=stored_size, if_none_match="*",
                 )
             except oci.exceptions.ServiceError as error:
                 if error.status == 412:

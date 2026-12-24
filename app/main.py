@@ -1,13 +1,14 @@
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .admin import setup_admin
+from .config.database import database_ready
 from .exceptions import ApiError, api_error_handler
 from .routes.activity import router as activities_router
 from .routes.auth import router as auth_router
@@ -85,7 +86,9 @@ def validation_error(request: Request, _: RequestValidationError) -> JSONRespons
 
 
 @app.get("/api/health", tags=["System"])
-def health() -> dict[str, str]:
+async def health(database_ok: bool = Depends(database_ready)):
+    if not database_ok:
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unavailable"})
     return {"status": "ok"}
 
 
