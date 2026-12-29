@@ -410,6 +410,11 @@ def test_tourapi_event_retains_organizer_guide_only_for_same_edition(same_editio
 def test_tourapi_event_retains_selected_image_only_for_same_edition(same_edition):
     selected_url = "https://assets.sportspassport.kr/events/winter-photo.jpg"
     selected_metadata = {
+        "eventCoverDate": "2027-01-08",
+        "eventCover": {
+            "url": "https://assets.sportspassport.kr/events/landscape.jpg",
+            "sourceUrl": "https://photo.example/landscape",
+        },
         "imageEventDate": "2027-01-08",
         "imageType": "photo",
         "imageCaption": "지난 축제의 얼음낚시 현장",

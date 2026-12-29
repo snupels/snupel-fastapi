@@ -353,6 +353,12 @@ class ActivityRepository(CrudRepository):
                         }
             if source == "tourapi" and values["category"] == "event":
                 starts_at = values.get("starts_at")
+                if starts_at and starts_at.date().isoformat() == previous_metadata.get("eventCoverDate"):
+                    values["source_metadata"] = values["source_metadata"] | {
+                        key: previous_metadata[key]
+                        for key in ("eventCover", "eventCoverDate")
+                        if key in previous_metadata
+                    }
                 if starts_at and starts_at.date().isoformat() == previous_metadata.get("imageEventDate"):
                     values["representative_image_url"] = row.representative_image_url
                     values["source_metadata"] = values["source_metadata"] | {
