@@ -44,12 +44,22 @@ def test_sports_event_refresh_preserves_existing_event_ids_and_upstream_fields(m
         covers.upgrade()
         covers.upgrade()
         covered_rows = connection.execute(sa.select(events).order_by(events.c.id)).mappings().all()
+        trek_spec = importlib.util.spec_from_file_location(
+            "cheorwon_trekking_cover", Path("alembic/versions/0058_cheorwon_trekking_cover.py")
+        )
+        trek_cover = importlib.util.module_from_spec(trek_spec)
+        trek_spec.loader.exec_module(trek_cover)
+        monkeypatch.setattr(trek_cover, "op", Operations(MigrationContext.configure(connection)))
+        trek_cover.upgrade()
+        refreshed = connection.execute(sa.select(events).where(events.c.id == 901)).mappings().one()
 
     assert len(rows) == 1 + len(migration.EVENTS)
     trek = rows[0]
     assert trek["id"] == 901 and trek["ends_at"] == datetime(2027, 2, 14, 23, 59, 59)
     assert trek["metadata"]["imageAttribution"] == {"credit": "TourAPI"}
     assert trek["metadata"]["eventType"] == "sports"
+    assert refreshed["metadata"] == covered_rows[0]["metadata"] | {"eventCover": trek_cover.COVER}
+    assert refreshed["starts_at"] == trek["starts_at"]
     assert [row["id"] for row in covered_rows] == [row["id"] for row in rows]
     for old, covered in zip(rows, covered_rows, strict=True):
         assert covered["representative_image_url"] == old["representative_image_url"]
