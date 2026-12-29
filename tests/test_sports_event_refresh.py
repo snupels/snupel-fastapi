@@ -35,12 +35,27 @@ def test_sports_event_refresh_preserves_existing_event_ids_and_upstream_fields(m
         migration.upgrade()
         migration.upgrade()
         rows = connection.execute(sa.select(events).order_by(events.c.id)).mappings().all()
+        cover_spec = importlib.util.spec_from_file_location(
+            "official_event_covers", Path("alembic/versions/0057_official_event_covers.py")
+        )
+        covers = importlib.util.module_from_spec(cover_spec)
+        cover_spec.loader.exec_module(covers)
+        monkeypatch.setattr(covers, "op", Operations(MigrationContext.configure(connection)))
+        covers.upgrade()
+        covers.upgrade()
+        covered_rows = connection.execute(sa.select(events).order_by(events.c.id)).mappings().all()
 
     assert len(rows) == 1 + len(migration.EVENTS)
     trek = rows[0]
     assert trek["id"] == 901 and trek["ends_at"] == datetime(2027, 2, 14, 23, 59, 59)
     assert trek["metadata"]["imageAttribution"] == {"credit": "TourAPI"}
     assert trek["metadata"]["eventType"] == "sports"
+    assert [row["id"] for row in covered_rows] == [row["id"] for row in rows]
+    for old, covered in zip(rows, covered_rows, strict=True):
+        assert covered["representative_image_url"] == old["representative_image_url"]
+        assert all(covered["metadata"][key] == value for key, value in old["metadata"].items())
+        assert covered["metadata"]["eventCover"]["sourceUrl"].startswith("https://")
+        assert covered["metadata"]["eventCoverDate"] == covered["starts_at"].date().isoformat()
     for row in rows[1:]:
         assert row["source"] == "official_gangwon"
         assert row["starts_at"] <= row["ends_at"]
